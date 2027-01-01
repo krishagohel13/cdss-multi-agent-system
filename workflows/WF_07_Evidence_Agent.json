@@ -1,0 +1,286 @@
+{
+  "name": "WF_07_Evidence_Agent",
+  "nodes": [
+    {
+      "id": "5e920342-a128-4339-8349-605e9507ba7f",
+      "name": "Evidence Agent Overview",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        40,
+        20
+      ],
+      "parameters": {
+        "content": "### WF_07 Evidence Agent (Quality Gate)\nVerifies candidate claims against retrieved sources using exact 5-level vocabulary (Supported, Partially supported, Unsupported, Conflicting, Not verified) + deterministic source ID gate.",
+        "width": 620,
+        "height": 140,
+        "color": 3
+      }
+    },
+    {
+      "id": "2f4d177d-7b03-4299-8a32-e223c8f6f586",
+      "name": "When Executed by Another Workflow",
+      "type": "n8n-nodes-base.executeWorkflowTrigger",
+      "typeVersion": 1.1,
+      "position": [
+        60,
+        260
+      ],
+      "parameters": {
+        "workflowInputs": {
+          "values": [
+            {
+              "name": "workflow_id",
+              "type": "string"
+            },
+            {
+              "name": "case_id",
+              "type": "string"
+            },
+            {
+              "name": "patient_id",
+              "type": "string"
+            },
+            {
+              "name": "clinical_analysis",
+              "type": "object"
+            },
+            {
+              "name": "research_result",
+              "type": "object"
+            },
+            {
+              "name": "guidelines_result",
+              "type": "object"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "a099b515-57c3-4ee9-808d-697ff0d8edc4",
+      "name": "Prepare Verifiable Source Index",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        320,
+        260
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "language": "javaScript",
+        "jsCode": "const input = $input.first().json || {};\nconst research = input.research_result || {};\nconst guidelines = input.guidelines_result || {};\n\nconst studies = Array.isArray(research.data?.candidate_studies) ? research.data.candidate_studies : [];\nconst guideList = Array.isArray(guidelines.data?.guideline_candidates) ? guidelines.data.guideline_candidates : [];\n\nconst eligibleGuidelines = guideList.filter((g) =>\n  g &&\n  g.provenance_eligible === true &&\n  g.approval_status === 'approved' &&\n  g.document_type !== 'synthetic_test' &&\n  g.access_status === 'approved_rag_passage_retrieved' &&\n  typeof g.source_id === 'string' && g.source_id.startsWith('RAG:') &&\n  typeof g.rag_source_id === 'string' && /^[a-f0-9]{64}$/i.test(g.rag_source_id) &&\n  typeof g.rag_record_id === 'string' && g.rag_record_id.trim().length > 0 &&\n  typeof g.passage === 'string' && g.passage.trim().length > 0 &&\n  typeof g.url === 'string' && /^https:\\/\\/\\S+$/i.test(g.url) &&\n  typeof g.issuing_organization === 'string' && g.issuing_organization.trim().length > 0 &&\n  typeof g.title === 'string' && g.title.trim().length > 0 &&\n  Number.isInteger(Number(String(g.section || '').match(/Page\\s+(\\d+)/i)?.[1])) &&\n  Number(String(g.section || '').match(/Page\\s+(\\d+)/i)?.[1]) >= 1\n);\n\nconst sourceMap = {};\nfor (const g of eligibleGuidelines) sourceMap[g.source_id] = g;\n\nconst validSourceIds = Object.keys(sourceMap);\nconst upstreamWarnings = [];\n\nif (research.status === 'failed') upstreamWarnings.push('Medical Research Agent failed; PubMed evidence unavailable.');\nif (studies.length > 0) upstreamWarnings.push('PubMed metadata is research context only and cannot verify claims.');\nif (eligibleGuidelines.length === 0) upstreamWarnings.push('No eligible approved non-synthetic RAG passages retrieved; recommendation evidence gate must block.');\nif (guidelines.status === 'failed') upstreamWarnings.push('Guidelines Agent failed; guideline evidence unavailable.');\n\nreturn [{\n  json: {\n    workflow_id: input.workflow_id || 'WF-UNKNOWN',\n    case_id: input.case_id || 'CASE-UNKNOWN',\n    patient_id: input.patient_id || 'PATIENT-UNKNOWN',\n    clinical_analysis: input.clinical_analysis || {},\n    studies,\n    guidelines: guideList,\n    eligible_guidelines: eligibleGuidelines,\n    valid_source_ids: validSourceIds,\n    source_map: sourceMap,\n    upstream_warnings: upstreamWarnings,\n  },\n}];"
+      }
+    },
+    {
+      "id": "d926cad8-57db-4f5e-8172-def8d1d3cfd1",
+      "name": "Evidence Verification Agent",
+      "type": "@n8n/n8n-nodes-langchain.agent",
+      "typeVersion": 3.1,
+      "position": [
+        640,
+        220
+      ],
+      "onError": "continueErrorOutput",
+      "parameters": {
+        "promptType": "define",
+        "text": "={{ \"Verify claims from this clinical analysis against ONLY the retrieved studies and guidelines below.\\n\\nValid source_ids: \" + JSON.stringify($json.valid_source_ids) + \"\\n\\nClinical Analysis:\\n\" + JSON.stringify($json.clinical_analysis) + \"\\n\\nRetrieved PubMed Studies:\\n\" + JSON.stringify($json.studies) + \"\\n\\nRetrieved Guidelines:\\n\" + JSON.stringify($json.guidelines) }}",
+        "hasOutputParser": true,
+        "options": {
+          "systemMessage": "You are the Evidence Agent (quality gate) in a Clinical Decision Support System. Check each material clinical observation/question against ONLY the retrieved sources provided in the prompt. Rules: (1) Use ONLY exact source_id values from valid_source_ids, or \"NONE\" if no source exists. (2) Classify each item strictly using one of: \"Supported\", \"Partially supported\", \"Unsupported\", \"Conflicting\", \"Not verified\". (3) If a source has access_status indicating login/license required or summary_only/metadata_only without full passage verification, you MUST NOT mark it \"Supported\" â€” mark it \"Partially supported\" or \"Not verified\" and explain the limitation in caveat. (4) NEVER invent citations or passages. Output raw JSON only matching the schema.",
+          "maxIterations": 10
+        }
+      }
+    },
+    {
+      "id": "6d6d93da-e8f7-42b5-8ac7-2e793ea24298",
+      "name": "Evidence Verification Agent Model",
+      "type": "@n8n/n8n-nodes-langchain.lmChatGoogleGemini",
+      "typeVersion": 1.2,
+      "position": [
+        500,
+        460
+      ],
+      "parameters": {
+        "modelName": "models/gemini-3-flash-preview",
+        "options": {
+          "temperature": 0.1
+        }
+      },
+      "credentials": {
+        "googlePalmApi": {
+          "id": "GEFV1SdW7aNUTSPJ",
+          "name": "Google Gemini(PaLM) Api account"
+        }
+      }
+    },
+    {
+      "id": "6ded9548-ce56-45ec-830a-d20a8d9095c2",
+      "name": "Evidence Verification Agent Parser",
+      "type": "@n8n/n8n-nodes-langchain.outputParserStructured",
+      "typeVersion": 1.3,
+      "position": [
+        780,
+        460
+      ],
+      "parameters": {
+        "schemaType": "manual",
+        "inputSchema": "{\n  \"type\": \"object\",\n  \"properties\": {\n    \"claim_verifications\": {\n      \"type\": \"array\",\n      \"items\": {\n        \"type\": \"object\",\n        \"properties\": {\n          \"claim\": {\n            \"type\": \"string\"\n          },\n          \"source_id\": {\n            \"type\": \"string\"\n          },\n          \"supporting_passage_or_location\": {\n            \"type\": \"string\"\n          },\n          \"source_version_or_date\": {\n            \"type\": \"string\"\n          },\n          \"population_and_context\": {\n            \"type\": \"string\"\n          },\n          \"verification_status\": {\n            \"type\": \"string\",\n            \"enum\": [\n              \"Supported\",\n              \"Partially supported\",\n              \"Unsupported\",\n              \"Conflicting\",\n              \"Not verified\"\n            ]\n          },\n          \"caveat\": {\n            \"type\": \"string\"\n          }\n        },\n        \"required\": [\n          \"claim\",\n          \"source_id\",\n          \"supporting_passage_or_location\",\n          \"source_version_or_date\",\n          \"population_and_context\",\n          \"verification_status\",\n          \"caveat\"\n        ]\n      }\n    },\n    \"overall_evidence_notes\": {\n      \"type\": \"string\"\n    }\n  },\n  \"required\": [\n    \"claim_verifications\",\n    \"overall_evidence_notes\"\n  ]\n}",
+        "autoFix": false,
+        "customizeRetryPrompt": false,
+        "prompt": "Instructions:\n--------------\n{instructions}\n--------------\nCompletion:\n--------------\n{completion}\n--------------\nError:\n--------------\n{error}\n--------------\n\nValidate the JSON against the schema.\nDo not generate or repair new content.\nRespond with raw JSON only.\nDo not wrap the output in a markdown code block."
+      }
+    },
+    {
+      "id": "9e7aa597-f795-4a30-89a2-3cee0e5d922b",
+      "name": "Deterministic Provenance Gate",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1000,
+        140
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "language": "javaScript",
+        "jsCode": "const idx = $('Prepare Verifiable Source Index').first().json;\nconst llmOut = $input.first().json.output || {};\nconst validSet = new Set(idx.valid_source_ids || []);\nconst sourceMap = idx.source_map || {};\nconst now = new Date().toISOString();\n\nconst checked = (Array.isArray(llmOut.claim_verifications) ? llmOut.claim_verifications : []).map((item) => {\n  const sid = String(item.source_id || 'NONE');\n  const srcObj = validSet.has(sid) ? sourceMap[sid] : null;\n\n  const exists = Boolean(\n    srcObj &&\n    srcObj.provenance_eligible === true &&\n    srcObj.approval_status === 'approved' &&\n    srcObj.document_type !== 'synthetic_test' &&\n    srcObj.access_status === 'approved_rag_passage_retrieved' &&\n    typeof srcObj.passage === 'string' &&\n    srcObj.passage.trim().length > 0\n  );\n\n  let status = 'Not verified';\n  let caveat = item.caveat || '';\n\n  if (!exists) {\n    caveat = ('Deterministic provenance gate: source is not an eligible approved retrieved RAG passage. ' + caveat).trim();\n  } else if (item.verification_status === 'Supported') {\n    status = 'Supported';\n  } else if (item.verification_status === 'Partially supported') {\n    status = 'Partially supported';\n  } else {\n    caveat = ('Source is eligible, but the claim was not assessed as supported. ' + caveat).trim();\n  }\n\n  return {\n    ...item,\n    source_id: exists ? sid : 'NONE',\n    provenance_verified: exists,\n    verification_status: status,\n    verified_at: now,\n    caveat,\n  };\n});\n\nconst verifiedRefs = [...new Set(checked.filter((c) => c.provenance_verified === true).map((c) => c.source_id))];\n\nreturn [{\n  json: {\n    workflow_id: idx.workflow_id,\n    case_id: idx.case_id,\n    patient_id: idx.patient_id,\n    agent_name: 'evidence_verification',\n    status: idx.eligible_guidelines.length > 0 ? 'success' : 'partial',\n    data: {\n      claim_verifications: checked,\n      overall_evidence_notes: llmOut.overall_evidence_notes || '',\n      upstream_source_warnings: idx.upstream_warnings,\n    },\n    errors: [],\n    metadata: {\n      created_at: now,\n      source_references: verifiedRefs,\n    },\n  },\n}];"
+      },
+      "notes": "Verifies every cited source_id actually exists in retrieved sources and enforces access_status limits."
+    },
+    {
+      "id": "8d95ea72-c2d3-46c7-84fc-55e5a838935e",
+      "name": "Return Evidence Failed Envelope",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        1000,
+        360
+      ],
+      "parameters": {
+        "mode": "manual",
+        "duplicateItem": false,
+        "assignments": {
+          "assignments": [
+            {
+              "id": "field_1",
+              "name": "workflow_id",
+              "value": "={{ $('Prepare Verifiable Source Index').first().json.workflow_id }}",
+              "type": "string"
+            },
+            {
+              "id": "field_2",
+              "name": "case_id",
+              "value": "={{ $('Prepare Verifiable Source Index').first().json.case_id }}",
+              "type": "string"
+            },
+            {
+              "id": "field_3",
+              "name": "patient_id",
+              "value": "={{ $('Prepare Verifiable Source Index').first().json.patient_id }}",
+              "type": "string"
+            },
+            {
+              "id": "field_4",
+              "name": "agent_name",
+              "value": "evidence_verification",
+              "type": "string"
+            },
+            {
+              "id": "field_5",
+              "name": "status",
+              "value": "failed",
+              "type": "string"
+            },
+            {
+              "id": "field_6",
+              "name": "data",
+              "value": "={{ ({ claim_verifications: [], overall_evidence_notes: 'Evidence verification LLM unavailable.', upstream_source_warnings: $('Prepare Verifiable Source Index').first().json.upstream_warnings }) }}",
+              "type": "object"
+            },
+            {
+              "id": "field_7",
+              "name": "errors",
+              "value": "={{ ([{ code: \"evidence_verification_error\", message: $json.error?.message || $json.error?.description || $json.message || ($json.error ? JSON.stringify($json.error) : \"Evidence verification call failed\") }]) }}",
+              "type": "array"
+            },
+            {
+              "id": "field_8",
+              "name": "metadata",
+              "value": "={{ ({ created_at: $now.toISO(), source_references: [] }) }}",
+              "type": "object"
+            }
+          ]
+        },
+        "includeOtherFields": false,
+        "options": {}
+      }
+    }
+  ],
+  "connections": {
+    "Evidence Verification Agent Model": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "Evidence Verification Agent",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Evidence Verification Agent Parser": {
+      "ai_outputParser": [
+        [
+          {
+            "node": "Evidence Verification Agent",
+            "type": "ai_outputParser",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "When Executed by Another Workflow": {
+      "main": [
+        [
+          {
+            "node": "Prepare Verifiable Source Index",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Prepare Verifiable Source Index": {
+      "main": [
+        [
+          {
+            "node": "Evidence Verification Agent",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Evidence Verification Agent": {
+      "main": [
+        [
+          {
+            "node": "Deterministic Provenance Gate",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Return Evidence Failed Envelope",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  }
+}

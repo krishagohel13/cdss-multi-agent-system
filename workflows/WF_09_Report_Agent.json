@@ -1,0 +1,109 @@
+{
+  "name": "WF_09_Report_Agent",
+  "nodes": [
+    {
+      "id": "36d32435-059c-403f-8b27-6bcf9b3141e7",
+      "name": "Report Agent Overview",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        40,
+        40
+      ],
+      "parameters": {
+        "content": "### WF_09 Report Agent\nCombines all agent envelopes into a traceable JSON report + printable HTML summary, separating facts, analysis, evidence, draft suggestions, uncertainty, missing info, and component status.",
+        "width": 600,
+        "height": 140,
+        "color": 4
+      }
+    },
+    {
+      "id": "8f7fce7e-9c38-43e5-8fc2-63c9673e3732",
+      "name": "When Executed by Another Workflow",
+      "type": "n8n-nodes-base.executeWorkflowTrigger",
+      "typeVersion": 1.1,
+      "position": [
+        80,
+        260
+      ],
+      "parameters": {
+        "workflowInputs": {
+          "values": [
+            {
+              "name": "workflow_id",
+              "type": "string"
+            },
+            {
+              "name": "case_id",
+              "type": "string"
+            },
+            {
+              "name": "patient_id",
+              "type": "string"
+            },
+            {
+              "name": "document_envelope",
+              "type": "object"
+            },
+            {
+              "name": "patient_context_envelope",
+              "type": "object"
+            },
+            {
+              "name": "analysis_envelope",
+              "type": "object"
+            },
+            {
+              "name": "research_envelope",
+              "type": "object"
+            },
+            {
+              "name": "guidelines_envelope",
+              "type": "object"
+            },
+            {
+              "name": "evidence_envelope",
+              "type": "object"
+            },
+            {
+              "name": "recommendation_envelope",
+              "type": "object"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "73105c58-8471-4a79-8e4e-8018b0568802",
+      "name": "Assemble Traceable Clinical Report",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        380,
+        260
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "language": "javaScript",
+        "jsCode": "const input = $input.first().json || {};\nconst workflowId = input.workflow_id || 'WF-UNKNOWN';\nconst caseId = input.case_id || 'CASE-UNKNOWN';\nconst patientId = input.patient_id || 'PATIENT-UNKNOWN';\nconst now = new Date().toISOString();\n\nconst docEnv = input.document_envelope || {};\nconst ctxEnv = input.patient_context_envelope || {};\nconst anaEnv = input.analysis_envelope || {};\nconst resEnv = input.research_envelope || {};\nconst guiEnv = input.guidelines_envelope || {};\nconst eviEnv = input.evidence_envelope || {};\nconst recEnv = input.recommendation_envelope || {};\n\nconst componentStatus = {\n  orchestrator: 'success',\n  document_agent: docEnv.status || 'unknown',\n  patient_context: ctxEnv.status || 'unknown',\n  clinical_analysis: anaEnv.status || 'unknown',\n  medical_research: resEnv.status || 'unknown',\n  guidelines: guiEnv.status || 'unknown',\n  evidence_verification: eviEnv.status || 'unknown',\n  recommendation: recEnv.status || 'unknown',\n  report_agent: 'success',\n};\n\nconst hasIncompleteComponents = Object.values(componentStatus).some(\n  (status) =>\n    ['failed', 'blocked', 'needs_review', 'partial', 'unknown'].includes(status)\n);\n\nconst overallStatus =\n  docEnv.status === 'blocked'\n    ? 'blocked'\n    : hasIncompleteComponents\n      ? 'partial'\n      : 'success';\nconst allSources = [\n  ...(resEnv.data?.candidate_studies || []).map((s) => ({\n    source_id: s.source_id,\n    type: 'medical_literature',\n    title: s.title,\n    date: s.publication_date,\n    url: s.url,\n    access_status: s.access_status,\n  })),\n  ...(guiEnv.data?.guideline_candidates || []).map((g) => ({\n    source_id: g.source_id,\n    type: 'clinical_guideline',\n    organization: g.issuing_organization,\n    title: g.title,\n    version: g.version,\n    date: g.publication_date,\n    url: g.url,\n    access_status: g.access_status,\n  })),\n];\n\nconst esc = (v) => String(v ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');\n\nconst reportData = {\n  report_version: '1.0.0',\n  disclaimer: 'AI-ASSISTED CLINICAL DECISION SUPPORT PROTOTYPE. Mandatory qualified clinician review required. Must not be used to independently diagnose, prescribe, or authorize treatment.',\n  pseudonymous_patient_id: patientId,\n  case_id: caseId,\n  workflow_id: workflowId,\n  generated_at: now,\n  doctor_review_status: 'pending_clinician_review',\n  extracted_facts: docEnv.data || {},\n  patient_context: ctxEnv.data || {},\n  clinical_analysis: anaEnv.data || {},\n  evidence_verification: eviEnv.data || {},\n  draft_suggestions: recEnv.data || {},\n    recommendation_status: recEnv.status || 'unknown',\n  recommendation_safety_notice:\n    recEnv.data?.safety_notice ||\n    (recEnv.status === 'blocked'\n      ? 'Recommendations were blocked because sufficient verified evidence was unavailable. Clinician assessment is required.'\n      : 'All recommendations require independent clinician review.'),\n  uncertainty_and_missing_info: {\n    document_gaps: docEnv.data?.structured_document?.uncertainty_or_ocr_gaps || [],\n    missing_history_categories: ctxEnv.data?.missing_categories || [],\n    history_conflicts: ctxEnv.data?.conflicts_detected || [],\n    analysis_missing_info: anaEnv.data?.missing_information || [],\n    evidence_warnings: eviEnv.data?.upstream_source_warnings || [],\n    recommendation_missing_impact: recEnv.data?.missing_information_impact || [],\n  },\n  source_list: allSources,\n  component_status: componentStatus,\n  component_errors: [\n    ...(docEnv.errors || []),\n    ...(ctxEnv.errors || []),\n    ...(anaEnv.errors || []),\n    ...(resEnv.errors || []),\n    ...(guiEnv.errors || []),\n    ...(eviEnv.errors || []),\n    ...(recEnv.errors || []),\n  ],\n};\nconst statusRows = Object.entries(componentStatus)\n  .map(([k, v]) => '<tr><td>' + esc(k) + '</td><td><strong>' + esc(v) + '</strong></td></tr>')\n  .join('');\n\nconst findingsList = (docEnv.data?.structured_document?.extracted_findings || [])\n  .map((f) => '<li>' + esc(f) + '</li>')\n  .join('') || '<li>None extracted</li>';\n\nconst claimsHtml = (eviEnv.data?.claim_verifications || [])\n  .map((c) => '<li><strong>[' + esc(c.verification_status) + ']</strong> ' + esc(c.claim) + ' <em>(' + esc(c.source_id) + ')</em><br/><small>' + esc(c.caveat) + '</small></li>')\n  .join('') || '<li>No verified claims recorded</li>';\n\nconst optionsHtml = (recEnv.data?.clinician_options || [])\n  .map((o) => '<li><strong>' + esc(o.option_title) + '</strong>: ' + esc(o.rationale) + '<br/><small>Sources: ' + esc((o.supporting_source_ids || []).join(', ')) + ' | Uncertainty: ' + esc(o.uncertainty_and_contraindications) + '</small></li>')\n  .join('') || '<li>No draft options generated</li>';\n\nreportData.report_html = [\n  '<!DOCTYPE html><html><head><meta charset=\"utf-8\"><title>CDSS Case Report ' + esc(caseId) + '</title>',\n  '<style>body{font-family:Arial,sans-serif;max-width:900px;margin:24px auto;line-height:1.5;color:#1f2937} .banner{background:#fef3c7;border:1px solid #f59e0b;padding:12px;border-radius:6px;margin-bottom:16px} table{width:100%;border-collapse:collapse;margin:12px 0} td,th{border:1px solid #d1d5db;padding:6px 10px;text-align:left} h2{border-bottom:1px solid #e5e7eb;padding-bottom:4px}</style>',\n  '</head><body>',\n  '<h1>CDSS Case Support Report (Draft)</h1>',\n  '<div class=\"banner\"><strong>Mandatory Review Notice:</strong> ' + esc(reportData.disclaimer) + '</div>',\n  '<p><strong>Case ID:</strong> ' + esc(caseId) + ' | <strong>Pseudonymous Patient ID:</strong> ' + esc(patientId) + ' | <strong>Workflow ID:</strong> ' + esc(workflowId) + ' | <strong>Review Status:</strong> ' + esc(reportData.doctor_review_status) + '</p>',\n  '<h2>1. Extracted Clinical Facts</h2><ul>' + findingsList + '</ul>',\n  '<h2>2. Patient Context</h2><p>' + esc(ctxEnv.data?.message || ('Record status: ' + (ctxEnv.data?.record_status || 'unknown'))) + '</p>',\n  '<h2>3. Clinical Analysis (Not a Diagnosis)</h2><p>' + esc(anaEnv.data?.case_summary || 'Unavailable') + '</p>',\n  '<h2>4. Evidence Verification</h2><ul>' + claimsHtml + '</ul>',\n  '<h2>5. Draft Options for Clinician Consideration</h2>',\n  '<p><strong>Recommendation Status:</strong> ' + esc(reportData.recommendation_status) + '</p>',\n  '<p><strong>Safety Notice:</strong> ' + esc(reportData.recommendation_safety_notice) + '</p>',\n  '<ul>' + optionsHtml + '</ul>',\n  '<h2>6. Component Execution Status</h2><table><tr><th>Component</th><th>Status</th></tr>' + statusRows + '</table>',\n  '</body></html>',\n].join('\\n');\n\nreturn [{\n  json: {\n    workflow_id: workflowId,\n    case_id: caseId,\n    patient_id: patientId,\n    agent_name: 'report',\n    status: overallStatus,\n    data: reportData,\n    errors: reportData.component_errors,\n    metadata: {\n      created_at: now,\n      source_references: allSources.map((s) => s.source_id),\n    },\n  },\n}];"
+      },
+      "notes": "Builds structured traceable JSON and printable HTML summary per CDSS Guide Section 5.9 & 14."
+    }
+  ],
+  "connections": {
+    "When Executed by Another Workflow": {
+      "main": [
+        [
+          {
+            "node": "Assemble Traceable Clinical Report",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  }
+}

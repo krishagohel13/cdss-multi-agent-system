@@ -1,0 +1,296 @@
+{
+  "name": "WF_10_Clinician_Review_Gate",
+  "nodes": [
+    {
+      "id": "654db444-ab53-464a-847c-fdcdd473f532",
+      "name": "Clinician Review Gate Overview",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        40,
+        20
+      ],
+      "parameters": {
+        "content": "### WF_10 Mandatory Human Doctor Review Gate\nStage 10 from CDSS Blueprint: authenticated clinician approves, edits, annotates, or rejects a draft report and records an audit trail.",
+        "width": 600,
+        "height": 140,
+        "color": 4
+      }
+    },
+    {
+      "id": "ded6d6aa-ffc7-4a43-8335-12a09fc1d7c1",
+      "name": "Clinician Review Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.1,
+      "position": [
+        80,
+        280
+      ],
+      "webhookId": "9923dc9b-fb41-4ec2-8f1f-8d80d1e44bbc",
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "cdss/clinician-review",
+        "responseMode": "responseNode",
+        "options": {}
+      }
+    },
+    {
+      "id": "e4ed8ddf-f4b0-4ff0-89c6-16be12bb126c",
+      "name": "Validate Review Payload",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        340,
+        280
+      ],
+      "parameters": {
+        "mode": "manual",
+        "duplicateItem": false,
+        "assignments": {
+          "assignments": [
+            {
+              "id": "field_1",
+              "name": "result",
+              "value": "={{ (() => {\n  const body = $json.body || {};\n  const errors = [];\n  const REQUIRED_SCHEMA = {\n    type: \"object\",\n    required: [\"workflow_id\", \"case_id\", \"patient_id\", \"reviewer_id\", \"decision\"],\n    properties: {\n      workflow_id: { type: \"string\" },\n      case_id: { type: \"string\" },\n      patient_id: { type: \"string\" },\n      reviewer_id: { type: \"string\" },\n      decision: { type: \"string\", enum: [\"approved\", \"approved_with_edits\", \"rejected\", \"needs_more_info\"] },\n      clinician_notes: { type: \"string\" },\n      report_version: { type: \"string\" }\n    }\n  };\n  for (const field of [\"workflow_id\", \"case_id\", \"patient_id\", \"reviewer_id\"]) {\n    if (!body[field] || typeof body[field] !== \"string\" || !body[field].trim()) {\n      errors.push({ p: field, m: \"Missing or empty string for \" + field });\n    }\n  }\n  const allowed = [\"approved\", \"approved_with_edits\", \"rejected\", \"needs_more_info\"];\n  if (!body.decision || allowed.indexOf(body.decision) === -1) {\n    errors.push({ p: \"decision\", m: \"Decision must be one of: \" + allowed.join(\", \") });\n  }\n  if (errors.length === 0) return { valid: true, validationError: null };\n  const details = {};\n  for (const e of errors) details[e.p] = e.m;\n  return { valid: false, validationError: \"Clinician review payload invalid\", details, requiredSchema: REQUIRED_SCHEMA };\n})() }}",
+              "type": "object"
+            }
+          ]
+        },
+        "includeOtherFields": true,
+        "options": {}
+      }
+    },
+    {
+      "id": "6e0cac10-c588-4388-867d-fc1ab0689675",
+      "name": "If Review Valid",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.3,
+      "position": [
+        600,
+        280
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 3
+          },
+          "combinator": "and",
+          "conditions": [
+            {
+              "id": "0dac5536-a6c4-4790-8e9e-982137e688cc",
+              "leftValue": "={{ $json.result.valid }}",
+              "rightValue": false,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ]
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "d2dfe5eb-1e55-49e3-86fc-e83fb82829f0",
+      "name": "Build Clinician Audit Record",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        880,
+        180
+      ],
+      "parameters": {
+        "mode": "manual",
+        "duplicateItem": false,
+        "assignments": {
+          "assignments": [
+            {
+              "id": "field_1",
+              "name": "status",
+              "value": "recorded",
+              "type": "string"
+            },
+            {
+              "id": "field_2",
+              "name": "audit_id",
+              "value": "={{ \"AUDIT-\" + $execution.id }}",
+              "type": "string"
+            },
+            {
+              "id": "field_3",
+              "name": "workflow_id",
+              "value": "={{ $json.body.workflow_id }}",
+              "type": "string"
+            },
+            {
+              "id": "field_4",
+              "name": "case_id",
+              "value": "={{ $json.body.case_id }}",
+              "type": "string"
+            },
+            {
+              "id": "field_5",
+              "name": "patient_id",
+              "value": "={{ $json.body.patient_id }}",
+              "type": "string"
+            },
+            {
+              "id": "field_6",
+              "name": "reviewer_id",
+              "value": "={{ $json.body.reviewer_id }}",
+              "type": "string"
+            },
+            {
+              "id": "field_7",
+              "name": "decision",
+              "value": "={{ $json.body.decision }}",
+              "type": "string"
+            },
+            {
+              "id": "field_8",
+              "name": "report_version",
+              "value": "={{ $json.body.report_version || \"1.0.0\" }}",
+              "type": "string"
+            },
+            {
+              "id": "field_9",
+              "name": "clinician_notes",
+              "value": "={{ $json.body.clinician_notes || \"\" }}",
+              "type": "string"
+            },
+            {
+              "id": "field_10",
+              "name": "annotations",
+              "value": "={{ $json.body.annotations || [] }}",
+              "type": "array"
+            },
+            {
+              "id": "field_11",
+              "name": "reviewed_at",
+              "value": "={{ $now.toISO() }}",
+              "type": "string"
+            },
+            {
+              "id": "field_12",
+              "name": "human_approval_completed",
+              "value": "={{ $json.body.decision === \"approved\" || $json.body.decision === \"approved_with_edits\" }}",
+              "type": "boolean"
+            }
+          ]
+        },
+        "includeOtherFields": false,
+        "options": {}
+      }
+    },
+    {
+      "id": "1e64ae20-98d2-41d4-8b77-55d052b77ba0",
+      "name": "Respond 200 Review Recorded",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.5,
+      "position": [
+        1160,
+        180
+      ],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ $json }}",
+        "options": {
+          "responseCode": 200,
+          "responseHeaders": {
+            "entries": [
+              {
+                "name": "Content-Type",
+                "value": "application/json"
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": "972cf0a7-ca4c-4358-89ce-9ce7e66f0169",
+      "name": "Respond 400 Invalid Review",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.5,
+      "position": [
+        880,
+        420
+      ],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ ({\n  status: \"error\",\n  error: \"validation_error\",\n  message: $json.result.validationError,\n  details: $json.result.details,\n  request_schema: $json.result.requiredSchema\n}) }}",
+        "options": {
+          "responseCode": 400,
+          "responseHeaders": {
+            "entries": [
+              {
+                "name": "Content-Type",
+                "value": "application/json"
+              }
+            ]
+          }
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Clinician Review Webhook": {
+      "main": [
+        [
+          {
+            "node": "Validate Review Payload",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Validate Review Payload": {
+      "main": [
+        [
+          {
+            "node": "If Review Valid",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "If Review Valid": {
+      "main": [
+        [
+          {
+            "node": "Build Clinician Audit Record",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Respond 400 Invalid Review",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build Clinician Audit Record": {
+      "main": [
+        [
+          {
+            "node": "Respond 200 Review Recorded",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  }
+}

@@ -1,0 +1,455 @@
+{
+  "name": "WF_02_Document_Agent",
+  "nodes": [
+    {
+      "id": "155fb109-7c0b-4f43-86c4-9ac393f15f70",
+      "name": "Document Agent Overview",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        40,
+        20
+      ],
+      "parameters": {
+        "content": "### WF_02 Document Agent + Embedded Privacy Gate\nExtracts clinical facts, normalizes age bands, runs deterministic PII checks (privacy-rules-v1.0), and blocks external LLM calls if identifiers remain.",
+        "width": 540,
+        "height": 140,
+        "color": 5
+      }
+    },
+    {
+      "id": "85c4eba3-b513-4b1e-88b2-1a8b91382224",
+      "name": "When Executed by Another Workflow",
+      "type": "n8n-nodes-base.executeWorkflowTrigger",
+      "typeVersion": 1.1,
+      "position": [
+        80,
+        280
+      ],
+      "parameters": {
+        "workflowInputs": {
+          "values": [
+            {
+              "name": "workflow_id",
+              "type": "string"
+            },
+            {
+              "name": "case_id",
+              "type": "string"
+            },
+            {
+              "name": "patient_id",
+              "type": "string"
+            },
+            {
+              "name": "clinical_document",
+              "type": "object"
+            },
+            {
+              "name": "patient",
+              "type": "object"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "9ea122c5-d3b0-4811-8aa4-87ae1563cbfd",
+      "name": "Normalize & Deterministic Privacy Gate",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        340,
+        280
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "language": "javaScript",
+        "jsCode": "const input = $input.first().json || {};\nconst workflowId = input.workflow_id || 'WF-UNKNOWN';\nconst caseId = input.case_id || 'CASE-UNKNOWN';\nconst patientId = input.patient_id || 'PATIENT-UNKNOWN';\nconst doc = input.clinical_document || {};\nconst patient = input.patient || {};\n\n// Collect all text fields from document for deterministic identifier scanning\nconst textParts = [\n  doc.document_type,\n  doc.finding,\n  doc.summary,\n  doc.text,\n  doc.raw_text,\n  doc.notes,\n].filter(Boolean).map(String);\nconst combinedText = textParts.join(' | ');\n\nconst detectedCategories = [];\n\n// 1. Disallowed direct identity fields in patient object (pseudonymous workflow must not carry direct PII)\nconst forbiddenPatientKeys = ['name', 'full_name', 'first_name', 'last_name', 'phone', 'mobile', 'email', 'address', 'dob', 'date_of_birth', 'ssn', 'aadhaar', 'pan', 'mrn', 'hospital_id'];\nfor (const key of forbiddenPatientKeys) {\n  if (patient[key] !== undefined && patient[key] !== null && String(patient[key]).trim() !== '') {\n    detectedCategories.push('patient_direct_field:' + key);\n  }\n}\n\n// 2. Deterministic regex patterns on document text\nconst patterns = [\n  { category: 'email_address', regex: /[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}/ },\n  { category: 'phone_number', regex: /(?:\\+?\\d{1,3}[\\s.-]?)?(?:\\(?\\d{3}\\)?[\\s.-]?\\d{3}[\\s.-]?\\d{4}|\\b555[-.\\s]?\\d{4}\\b|\\b[6-9]\\d{9}\\b)/ },\n  { category: 'ssn_or_gov_id', regex: /\\b\\d{3}-\\d{2}-\\d{4}\\b|\\b\\d{4}\\s?\\d{4}\\s?\\d{4}\\b|\\b[A-Z]{5}\\d{4}[A-Z]\\b/ },\n  { category: 'labeled_identity', regex: /(?:patient\\s*name|full\\s*name|mrn|hospital\\s*id|address|dob)\\s*[:=]\\s*[A-Za-z0-9]/i },\n  { category: 'honorific_person_name', regex: /\\b(?:Mr\\.|Mrs\\.|Ms\\.|Dr\\.)\\s+[A-Z][a-z]+(?:\\s+[A-Z][a-z]+)?\\b/ },\n];\n\nfor (const rule of patterns) {\n  if (rule.regex.test(combinedText)) {\n    detectedCategories.push(rule.category);\n  }\n}\n\n// Generalize age into an age band for external LLM/research safety\nlet ageBand = 'unspecified';\nif (typeof patient.age === 'number' && Number.isFinite(patient.age)) {\n  const low = Math.floor(patient.age / 10) * 10;\n  ageBand = low + '-' + (low + 9);\n} else if (typeof patient.age_band === 'string' && patient.age_band.trim()) {\n  ageBand = patient.age_band.trim();\n}\n\nconst privacyPassed = detectedCategories.length === 0 && combinedText.trim().length > 0;\nconst blockReason = detectedCategories.length > 0\n  ? 'Direct or indirect identifier pattern detected'\n  : (combinedText.trim().length === 0 ? 'Empty clinical document content' : null);\n\nreturn [{\n  json: {\n    workflow_id: workflowId,\n    case_id: caseId,\n    patient_id: patientId,\n    privacy_passed: privacyPassed,\n    privacy_decision: privacyPassed ? 'pass' : 'blocked',\n    rule_version: 'privacy-rules-v1.0',\n    detected_categories: detectedCategories,\n    block_reason: blockReason,\n    pseudonymized_payload: {\n      patient_id: patientId,\n      age_band: ageBand,\n      sex: patient.sex || 'unspecified',\n      document_type: doc.document_type || 'unspecified',\n      finding: doc.finding || '',\n      summary: doc.summary || '',\n      raw_text_present: Boolean(doc.raw_text || doc.text),\n      combined_clinical_text: privacyPassed ? combinedText : '[REDACTED_FOR_SECURE_REVIEW]',\n    },\n    evaluated_at: new Date().toISOString(),\n  },\n}];"
+      },
+      "notes": "Deterministic PII validation pass per CDSS Guide Section 6.1. Blocks external LLM calls when identifiers are detected."
+    },
+    {
+      "id": "b7104a50-c186-4375-81ee-d237456119f9",
+      "name": "If Privacy Gate Passed",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.3,
+      "position": [
+        620,
+        280
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 3
+          },
+          "combinator": "and",
+          "conditions": [
+            {
+              "id": "2856505d-b9d8-4ea1-8112-19e1ead9a802",
+              "leftValue": "={{ $json.privacy_passed }}",
+              "rightValue": false,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ]
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "7e5dd98e-6ced-439a-8640-56d3f739712c",
+      "name": "Return Blocked Envelope",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        900,
+        480
+      ],
+      "parameters": {
+        "mode": "manual",
+        "duplicateItem": false,
+        "assignments": {
+          "assignments": [
+            {
+              "id": "field_1",
+              "name": "workflow_id",
+              "value": "={{ $json.workflow_id }}",
+              "type": "string"
+            },
+            {
+              "id": "field_2",
+              "name": "case_id",
+              "value": "={{ $json.case_id }}",
+              "type": "string"
+            },
+            {
+              "id": "field_3",
+              "name": "patient_id",
+              "value": "={{ $json.patient_id }}",
+              "type": "string"
+            },
+            {
+              "id": "field_4",
+              "name": "agent_name",
+              "value": "document_agent",
+              "type": "string"
+            },
+            {
+              "id": "field_5",
+              "name": "status",
+              "value": "blocked",
+              "type": "string"
+            },
+            {
+              "id": "field_6",
+              "name": "data",
+              "value": "={{ ({ privacy_decision: $json.privacy_decision, rule_version: $json.rule_version, detected_categories: $json.detected_categories, block_reason: $json.block_reason, processing_destination: \"secure_review_queue\", external_llm_blocked: true }) }}",
+              "type": "object"
+            },
+            {
+              "id": "field_7",
+              "name": "errors",
+              "value": "={{ ([{ code: \"privacy_gate_blocked\", message: $json.block_reason || \"Privacy validation blocked external processing\" }]) }}",
+              "type": "array"
+            },
+            {
+              "id": "field_8",
+              "name": "metadata",
+              "value": "={{ ({ created_at: $now.toISO(), source_references: [\"uploaded_clinical_document\"] }) }}",
+              "type": "object"
+            }
+          ]
+        },
+        "includeOtherFields": false,
+        "options": {}
+      }
+    },
+    {
+      "id": "28273b78-b8b2-45b9-8560-661e4d5f3c9f",
+      "name": "Document Structuring Agent",
+      "type": "@n8n/n8n-nodes-langchain.agent",
+      "typeVersion": 3.1,
+      "position": [
+        920,
+        180
+      ],
+      "onError": "continueErrorOutput",
+      "parameters": {
+        "promptType": "define",
+        "text": "={{ \"Extract structured clinical facts from this pseudonymized document JSON:\\n\" + JSON.stringify($json.pseudonymized_payload) }}",
+        "hasOutputParser": true,
+        "options": {
+          "systemMessage": "You are the Document Structuring component of a Clinical Decision Support System. Extract ONLY facts explicitly stated in the pseudonymized input. Normalize medical terminology where safe, list any missing/unclear document details in uncertainty_or_ocr_gaps, and produce 2-4 concise PubMed search terms in clinical_search_terms. NEVER invent findings, NEVER include personal identifiers, and NEVER state a confirmed diagnosis. Return raw JSON only matching the schema.",
+          "maxIterations": 10
+        }
+      }
+    },
+    {
+      "id": "0bcb987e-277e-4802-8373-a8ff9df45a3a",
+      "name": "Document Structuring Agent Model",
+      "type": "@n8n/n8n-nodes-langchain.lmChatGoogleGemini",
+      "typeVersion": 1.2,
+      "position": [
+        780,
+        420
+      ],
+      "parameters": {
+        "modelName": "models/gemini-3-flash-preview",
+        "options": {
+          "temperature": 0
+        }
+      },
+      "credentials": {
+        "googlePalmApi": {
+          "id": "GEFV1SdW7aNUTSPJ",
+          "name": "Google Gemini(PaLM) Api account"
+        }
+      }
+    },
+    {
+      "id": "234b853f-3689-4cb3-8be6-965471c5fa10",
+      "name": "Document Structuring Agent Parser",
+      "type": "@n8n/n8n-nodes-langchain.outputParserStructured",
+      "typeVersion": 1.3,
+      "position": [
+        1060,
+        420
+      ],
+      "parameters": {
+        "schemaType": "manual",
+        "inputSchema": "{\n  \"type\": \"object\",\n  \"properties\": {\n    \"document_category\": {\n      \"type\": \"string\"\n    },\n    \"extracted_findings\": {\n      \"type\": \"array\",\n      \"items\": {\n        \"type\": \"string\"\n      }\n    },\n    \"normalized_terms\": {\n      \"type\": \"array\",\n      \"items\": {\n        \"type\": \"string\"\n      }\n    },\n    \"temporal_markers\": {\n      \"type\": \"array\",\n      \"items\": {\n        \"type\": \"string\"\n      }\n    },\n    \"uncertainty_or_ocr_gaps\": {\n      \"type\": \"array\",\n      \"items\": {\n        \"type\": \"string\"\n      }\n    },\n    \"clinical_search_terms\": {\n      \"type\": \"array\",\n      \"items\": {\n        \"type\": \"string\"\n      }\n    }\n  },\n  \"required\": [\n    \"document_category\",\n    \"extracted_findings\",\n    \"normalized_terms\",\n    \"temporal_markers\",\n    \"uncertainty_or_ocr_gaps\",\n    \"clinical_search_terms\"\n  ]\n}",
+        "autoFix": false,
+        "customizeRetryPrompt": false,
+        "prompt": "Instructions:\n--------------\n{instructions}\n--------------\nCompletion:\n--------------\n{completion}\n--------------\nError:\n--------------\n{error}\n--------------\n\nValidate the JSON against the schema.\nDo not generate or repair new content.\nRespond with raw JSON only.\nDo not wrap the output in a markdown code block."
+      }
+    },
+    {
+      "id": "f3ee586c-a230-4175-8415-ef876b3c8df8",
+      "name": "Return Document Envelope",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        1260,
+        140
+      ],
+      "parameters": {
+        "mode": "manual",
+        "duplicateItem": false,
+        "assignments": {
+          "assignments": [
+            {
+              "id": "field_1",
+              "name": "workflow_id",
+              "value": "={{ $('Normalize & Deterministic Privacy Gate').first().json.workflow_id }}",
+              "type": "string"
+            },
+            {
+              "id": "field_2",
+              "name": "case_id",
+              "value": "={{ $('Normalize & Deterministic Privacy Gate').first().json.case_id }}",
+              "type": "string"
+            },
+            {
+              "id": "field_3",
+              "name": "patient_id",
+              "value": "={{ $('Normalize & Deterministic Privacy Gate').first().json.patient_id }}",
+              "type": "string"
+            },
+            {
+              "id": "field_4",
+              "name": "agent_name",
+              "value": "document_agent",
+              "type": "string"
+            },
+            {
+              "id": "field_5",
+              "name": "status",
+              "value": "success",
+              "type": "string"
+            },
+            {
+              "id": "field_6",
+              "name": "data",
+              "value": "={{ ({ privacy_decision: 'pass', rule_version: $('Normalize & Deterministic Privacy Gate').first().json.rule_version, pseudonymized_patient: { patient_id: $('Normalize & Deterministic Privacy Gate').first().json.patient_id, age_band: $('Normalize & Deterministic Privacy Gate').first().json.pseudonymized_payload.age_band, sex: $('Normalize & Deterministic Privacy Gate').first().json.pseudonymized_payload.sex }, structured_document: $json.output }) }}",
+              "type": "object"
+            },
+            {
+              "id": "field_7",
+              "name": "errors",
+              "value": "={{ [] }}",
+              "type": "array"
+            },
+            {
+              "id": "field_8",
+              "name": "metadata",
+              "value": "={{ ({ created_at: $now.toISO(), source_references: [\"uploaded_clinical_document\"] }) }}",
+              "type": "object"
+            }
+          ]
+        },
+        "includeOtherFields": false,
+        "options": {}
+      }
+    },
+    {
+      "id": "bc193f4e-461f-4f8c-8c8d-8fb7bb980718",
+      "name": "Return Document Partial Fallback",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        1260,
+        340
+      ],
+      "parameters": {
+        "mode": "manual",
+        "duplicateItem": false,
+        "assignments": {
+          "assignments": [
+            {
+              "id": "field_1",
+              "name": "workflow_id",
+              "value": "={{ $('Normalize & Deterministic Privacy Gate').first().json.workflow_id }}",
+              "type": "string"
+            },
+            {
+              "id": "field_2",
+              "name": "case_id",
+              "value": "={{ $('Normalize & Deterministic Privacy Gate').first().json.case_id }}",
+              "type": "string"
+            },
+            {
+              "id": "field_3",
+              "name": "patient_id",
+              "value": "={{ $('Normalize & Deterministic Privacy Gate').first().json.patient_id }}",
+              "type": "string"
+            },
+            {
+              "id": "field_4",
+              "name": "agent_name",
+              "value": "document_agent",
+              "type": "string"
+            },
+            {
+              "id": "field_5",
+              "name": "status",
+              "value": "partial",
+              "type": "string"
+            },
+            {
+              "id": "field_6",
+              "name": "data",
+              "value": "={{ ({ privacy_decision: 'pass', rule_version: $('Normalize & Deterministic Privacy Gate').first().json.rule_version, pseudonymized_patient: { patient_id: $('Normalize & Deterministic Privacy Gate').first().json.patient_id, age_band: $('Normalize & Deterministic Privacy Gate').first().json.pseudonymized_payload.age_band, sex: $('Normalize & Deterministic Privacy Gate').first().json.pseudonymized_payload.sex }, structured_document: { document_category: $('Normalize & Deterministic Privacy Gate').first().json.pseudonymized_payload.document_type, extracted_findings: [$('Normalize & Deterministic Privacy Gate').first().json.pseudonymized_payload.finding].filter(Boolean), normalized_terms: [], temporal_markers: [], uncertainty_or_ocr_gaps: ['LLM extraction unavailable; deterministic fallback used'], clinical_search_terms: [$('Normalize & Deterministic Privacy Gate').first().json.pseudonymized_payload.finding].filter(Boolean) } }) }}",
+              "type": "object"
+            },
+            {
+              "id": "field_7",
+              "name": "errors",
+              "value": "={{ ([{ code: \"llm_extraction_fallback\", message: $json.error?.message || $json.error?.description || $json.message || ($json.error ? JSON.stringify($json.error) : \"OpenAI call failed; deterministic fields returned\") }]) }}",
+              "type": "array"
+            },
+            {
+              "id": "field_8",
+              "name": "metadata",
+              "value": "={{ ({ created_at: $now.toISO(), source_references: [\"uploaded_clinical_document\"] }) }}",
+              "type": "object"
+            }
+          ]
+        },
+        "includeOtherFields": false,
+        "options": {}
+      }
+    }
+  ],
+  "connections": {
+    "Document Structuring Agent Model": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "Document Structuring Agent",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Document Structuring Agent Parser": {
+      "ai_outputParser": [
+        [
+          {
+            "node": "Document Structuring Agent",
+            "type": "ai_outputParser",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "When Executed by Another Workflow": {
+      "main": [
+        [
+          {
+            "node": "Normalize & Deterministic Privacy Gate",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Normalize & Deterministic Privacy Gate": {
+      "main": [
+        [
+          {
+            "node": "If Privacy Gate Passed",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "If Privacy Gate Passed": {
+      "main": [
+        [
+          {
+            "node": "Document Structuring Agent",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Return Blocked Envelope",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Document Structuring Agent": {
+      "main": [
+        [
+          {
+            "node": "Return Document Envelope",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Return Document Partial Fallback",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  }
+}

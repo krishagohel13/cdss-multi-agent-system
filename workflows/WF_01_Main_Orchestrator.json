@@ -1,0 +1,2498 @@
+{
+  "name": "WF_01_Main_Orchestrator",
+  "nodes": [
+    {
+      "id": "2f0d4cad-3e55-449b-8fb8-ab4ea87219b4",
+      "name": "Orchestrator Overview",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        40,
+        20
+      ],
+      "parameters": {
+        "content": "### WF_01 Main Orchestrator (CDSS Multi-Agent Pipeline)\nIntake -> Schema Validation (400 on invalid) -> Document & Privacy Gate (422 if blocked) -> Patient Context -> Clinical Analysis -> PubMed Research + Guidelines -> Evidence Gate -> Recommendations -> Traceable Report.",
+        "width": 900,
+        "height": 140,
+        "color": 5
+      }
+    },
+    {
+      "id": "3997b42a-b6c1-43c8-867b-8a8b7628b613",
+      "name": "Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.1,
+      "position": [
+        60,
+        280
+      ],
+      "webhookId": "0fcf04bd-7e86-48db-8cc2-5bee3e3ff074",
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "cdss/case-review",
+        "responseMode": "responseNode",
+        "options": {}
+      }
+    },
+    {
+      "id": "84d55621-2927-410b-8809-9f7795e6646a",
+      "name": "Enrich Request Metadata",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        300,
+        280
+      ],
+      "parameters": {
+        "mode": "manual",
+        "duplicateItem": false,
+        "assignments": {
+          "assignments": [
+            {
+              "id": "field_1",
+              "name": "workflow_id",
+              "value": "={{ \"WF-\" + $execution.id }}",
+              "type": "string"
+            },
+            {
+              "id": "field_2",
+              "name": "request_type",
+              "value": "={{ $json.body?.request_type || \"clinical_analysis\" }}",
+              "type": "string"
+            },
+            {
+              "id": "field_3",
+              "name": "processing_status",
+              "value": "request_received",
+              "type": "string"
+            },
+            {
+              "id": "field_4",
+              "name": "system_name",
+              "value": "clinical_decision_support_system",
+              "type": "string"
+            },
+            {
+              "id": "field_5",
+              "name": "received_at",
+              "value": "={{ $now.toISO() }}",
+              "type": "string"
+            }
+          ]
+        },
+        "includeOtherFields": true,
+        "options": {}
+      }
+    },
+    {
+      "id": "bd715cea-2489-4e6b-8d08-33a9f98f5efc",
+      "name": "Validate Request Schema",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        540,
+        280
+      ],
+      "parameters": {
+        "mode": "manual",
+        "duplicateItem": false,
+        "assignments": {
+          "assignments": [
+            {
+              "id": "field_1",
+              "name": "validation_result",
+              "value": "={{ (() => {\n  const body = $json.body || {};\n  const errors = [];\n  const REQUIRED_SCHEMA = {\n    type: \"object\",\n    required: [\"patient_id\", \"case_id\", \"request_type\"],\n    properties: {\n      patient_id: { type: \"string\", minLength: 1 },\n      case_id: { type: \"string\", minLength: 1 },\n      request_type: { type: \"string\", minLength: 1 },\n      patient: { type: \"object\" },\n      clinical_document: { type: \"object\" },\n      jurisdiction: { type: \"string\" },\n      rag_reference_evidence: { type: \"array\" }\n    }\n  };\n  for (const field of [\"patient_id\", \"case_id\", \"request_type\"]) {\n    if (!body[field] || typeof body[field] !== \"string\" || !body[field].trim()) {\n      errors.push({ p: field, m: \"Missing or empty required string field: \" + field });\n    }\n  }\n  if (body.patient !== undefined && (typeof body.patient !== \"object\" || body.patient === null || Array.isArray(body.patient))) {\n    errors.push({ p: \"patient\", m: \"Expected object for patient\" });\n  }\n  if (body.clinical_document !== undefined && (typeof body.clinical_document !== \"object\" || body.clinical_document === null || Array.isArray(body.clinical_document))) {\n    errors.push({ p: \"clinical_document\", m: \"Expected object for clinical_document\" });\n  }\n  if (body.rag_reference_evidence !== undefined && !Array.isArray(body.rag_reference_evidence)) {\n    errors.push({ p: \"rag_reference_evidence\", m: \"Expected array for rag_reference_evidence\" });\n  }\n  if (errors.length === 0) return { valid: true, validationError: null };\n  const details = {};\n  for (const e of errors) details[e.p] = e.m;\n  return {\n    valid: false,\n    validationError: \"Validation failed (\" + errors.length + \" issue\" + (errors.length > 1 ? \"s\" : \"\") + \")\",\n    details,\n    requiredSchema: REQUIRED_SCHEMA\n  };\n})() }}",
+              "type": "object"
+            }
+          ]
+        },
+        "includeOtherFields": true,
+        "options": {}
+      }
+    },
+    {
+      "id": "8eb998ef-104c-47cf-8439-2221c13bdd54",
+      "name": "If Request Valid",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.3,
+      "position": [
+        780,
+        280
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 3
+          },
+          "combinator": "and",
+          "conditions": [
+            {
+              "id": "59bde035-a1c8-4703-8fd5-993bbd52f3d9",
+              "leftValue": "={{ $json.validation_result.valid }}",
+              "rightValue": false,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ]
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "c7095805-afd6-48a5-806b-026a852b87fc",
+      "name": "Respond 400 Invalid Request",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.5,
+      "position": [
+        1040,
+        520
+      ],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ ({\n  status: \"error\",\n  error: \"validation_error\",\n  workflow_id: $json.workflow_id,\n  processing_status: \"invalid_request\",\n  message: $json.validation_result.validationError,\n  details: $json.validation_result.details,\n  request_schema: $json.validation_result.requiredSchema\n}) }}",
+        "options": {
+          "responseCode": 400,
+          "responseHeaders": {
+            "entries": [
+              {
+                "name": "Content-Type",
+                "value": "application/json"
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": "92015d16-4bfd-4ac0-8573-f0e138ca5b67",
+      "name": "Call WF_02 Document Agent",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.3,
+      "position": [
+        1040,
+        240
+      ],
+      "parameters": {
+        "workflowId": {
+          "__rl": true,
+          "value": "dwNoTHleK5JRVUFQ",
+          "mode": "id",
+          "cachedResultName": "WF_02_Document_Agent"
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "workflow_id": "={{ $('Enrich Request Metadata').first().json.workflow_id }}",
+            "case_id": "={{ $('Enrich Request Metadata').first().json.body.case_id }}",
+            "patient_id": "={{ $('Enrich Request Metadata').first().json.body.patient_id }}",
+            "clinical_document": "={{ $('Enrich Request Metadata').first().json.body.clinical_document || {} }}",
+            "patient": "={{ $('Enrich Request Metadata').first().json.body.patient || {} }}"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "workflow_id",
+              "displayName": "workflow_id",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "case_id",
+              "displayName": "case_id",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "patient_id",
+              "displayName": "patient_id",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "clinical_document",
+              "displayName": "clinical_document",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "object",
+              "removed": false
+            },
+            {
+              "id": "patient",
+              "displayName": "patient",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "object",
+              "removed": false
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {
+          "waitForSubWorkflow": true
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 2,
+      "waitBetweenTries": 5000,
+      "onError": "continueErrorOutput"
+    },
+    {
+      "id": "c3f6ef16-0a9d-4f07-8e30-ef989b9b0606",
+      "name": "Document Result",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        1280,
+        240
+      ],
+      "parameters": {
+        "mode": "manual",
+        "duplicateItem": false,
+        "assignments": {
+          "assignments": [
+            {
+              "id": "field_1",
+              "name": "workflow_id",
+              "value": "={{ $json.workflow_id || $('Enrich Request Metadata').first().json.workflow_id }}",
+              "type": "string"
+            },
+            {
+              "id": "field_2",
+              "name": "case_id",
+              "value": "={{ $json.case_id || $('Enrich Request Metadata').first().json.body.case_id }}",
+              "type": "string"
+            },
+            {
+              "id": "field_3",
+              "name": "patient_id",
+              "value": "={{ $json.patient_id || $('Enrich Request Metadata').first().json.body.patient_id }}",
+              "type": "string"
+            },
+            {
+              "id": "field_4",
+              "name": "agent_name",
+              "value": "={{ $json.agent_name || 'document_agent' }}",
+              "type": "string"
+            },
+            {
+              "id": "field_5",
+              "name": "status",
+              "value": "={{ $json.agent_name ? $json.status : 'failed' }}",
+              "type": "string"
+            },
+            {
+              "id": "field_6",
+              "name": "data",
+              "value": "={{ $json.agent_name ? ($json.data || {}) : ({}) }}",
+              "type": "object"
+            },
+            {
+              "id": "field_7",
+              "name": "errors",
+              "value": "={{ $json.agent_name ? ($json.errors || []) : ([{ code: 'subworkflow_error', message: $json.error?.message || $json.message || 'Sub-workflow execution failed' }]) }}",
+              "type": "array"
+            },
+            {
+              "id": "field_8",
+              "name": "metadata",
+              "value": "={{ $json.agent_name ? ($json.metadata || { created_at: $now.toISO(), source_references: [] }) : ({ created_at: $now.toISO(), source_references: [] }) }}",
+              "type": "object"
+            }
+          ]
+        },
+        "includeOtherFields": false,
+        "options": {}
+      }
+    },
+    {
+      "id": "ef418fff-cfec-4de5-8c1b-f7c822be7574",
+      "name": "If Document Agent Succeeded",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.3,
+      "position": [
+        1400,
+        240
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 3
+          },
+          "combinator": "and",
+          "conditions": [
+            {
+              "id": "461b565f-2938-4aba-8cc7-b886e7a7a26f",
+              "leftValue": "={{ ['success', 'partial', 'blocked'].includes($json.status) }}",
+              "rightValue": false,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ]
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "6d912a29-62a9-4cd3-85e6-acd863c2cabc",
+      "name": "If Privacy Gate Passed",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.3,
+      "position": [
+        1520,
+        240
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 3
+          },
+          "combinator": "and",
+          "conditions": [
+            {
+              "id": "2856505d-b9d8-4ea1-8112-19e1ead9a802",
+              "leftValue": "={{ $json.status !== 'blocked' && $json.status !== 'failed' }}",
+              "rightValue": false,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ]
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "44139081-9e1a-4ad3-8011-46afedf57259",
+      "name": "Respond 422 Privacy Gate Blocked",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.5,
+      "position": [
+        1780,
+        520
+      ],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ ({\n  status: \"blocked\",\n  workflow_id: $json.workflow_id,\n  case_id: $json.case_id,\n  patient_id: $json.patient_id,\n  processing_status: \"blocked_by_privacy_gate\",\n  doctor_review_status: \"secure_review_required\",\n  document_agent: $json\n}) }}",
+        "options": {
+          "responseCode": 422,
+          "responseHeaders": {
+            "entries": [
+              {
+                "name": "Content-Type",
+                "value": "application/json"
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": "05ab0614-1513-47cd-82df-43d52597be08",
+      "name": "Call WF_03 Patient Context Agent",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.3,
+      "position": [
+        1780,
+        200
+      ],
+      "parameters": {
+        "workflowId": {
+          "__rl": true,
+          "value": "QjocVQjU4dbBbxU9",
+          "mode": "id",
+          "cachedResultName": "WF_03_Patient_Context_Agent"
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "workflow_id": "={{ $('Enrich Request Metadata').first().json.workflow_id }}",
+            "case_id": "={{ $('Enrich Request Metadata').first().json.body.case_id }}",
+            "patient_id": "={{ $('Enrich Request Metadata').first().json.body.patient_id }}",
+            "request_type": "={{ $('Enrich Request Metadata').first().json.request_type }}"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "workflow_id",
+              "displayName": "workflow_id",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "case_id",
+              "displayName": "case_id",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "patient_id",
+              "displayName": "patient_id",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "request_type",
+              "displayName": "request_type",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {
+          "waitForSubWorkflow": true
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 2,
+      "waitBetweenTries": 5000,
+      "onError": "continueErrorOutput"
+    },
+    {
+      "id": "36c43202-1abd-45a8-83c3-ea15d2e3e9c9",
+      "name": "Patient Context Result",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        2020,
+        200
+      ],
+      "parameters": {
+        "mode": "manual",
+        "duplicateItem": false,
+        "assignments": {
+          "assignments": [
+            {
+              "id": "field_1",
+              "name": "workflow_id",
+              "value": "={{ $json.workflow_id || $('Enrich Request Metadata').first().json.workflow_id }}",
+              "type": "string"
+            },
+            {
+              "id": "field_2",
+              "name": "case_id",
+              "value": "={{ $json.case_id || $('Enrich Request Metadata').first().json.body.case_id }}",
+              "type": "string"
+            },
+            {
+              "id": "field_3",
+              "name": "patient_id",
+              "value": "={{ $json.patient_id || $('Enrich Request Metadata').first().json.body.patient_id }}",
+              "type": "string"
+            },
+            {
+              "id": "field_4",
+              "name": "agent_name",
+              "value": "={{ $json.agent_name || 'patient_context' }}",
+              "type": "string"
+            },
+            {
+              "id": "field_5",
+              "name": "status",
+              "value": "={{ $json.agent_name ? $json.status : 'failed' }}",
+              "type": "string"
+            },
+            {
+              "id": "field_6",
+              "name": "data",
+              "value": "={{ $json.agent_name ? ($json.data || {}) : ({}) }}",
+              "type": "object"
+            },
+            {
+              "id": "field_7",
+              "name": "errors",
+              "value": "={{ $json.agent_name ? ($json.errors || []) : ([{ code: 'subworkflow_error', message: $json.error?.message || $json.message || 'Sub-workflow execution failed' }]) }}",
+              "type": "array"
+            },
+            {
+              "id": "field_8",
+              "name": "metadata",
+              "value": "={{ $json.agent_name ? ($json.metadata || { created_at: $now.toISO(), source_references: [] }) : ({ created_at: $now.toISO(), source_references: [] }) }}",
+              "type": "object"
+            }
+          ]
+        },
+        "includeOtherFields": false,
+        "options": {}
+      }
+    },
+    {
+      "id": "6b123be2-b29f-4fa4-8e68-f52984cab87d",
+      "name": "If Patient Context Succeeded",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.3,
+      "position": [
+        2140,
+        200
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 3
+          },
+          "combinator": "and",
+          "conditions": [
+            {
+              "id": "72bc7fd7-e1fd-440d-88b3-96b2fbd3114e",
+              "leftValue": "={{ ['success', 'partial'].includes($json.status) }}",
+              "rightValue": false,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ]
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "b78cd16b-0467-4bd6-892e-66b1e10b2551",
+      "name": "Call WF_04 Clinical Analysis Agent",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.3,
+      "position": [
+        2260,
+        200
+      ],
+      "parameters": {
+        "workflowId": {
+          "__rl": true,
+          "value": "s66B9ElI1MPfO6lP",
+          "mode": "id",
+          "cachedResultName": "WF_04_Clinical_Analysis_Agent"
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "workflow_id": "={{ $('Enrich Request Metadata').first().json.workflow_id }}",
+            "case_id": "={{ $('Enrich Request Metadata').first().json.body.case_id }}",
+            "patient_id": "={{ $('Enrich Request Metadata').first().json.body.patient_id }}",
+            "document_result": "={{ $('Document Result').first().json }}",
+            "patient_context": "={{ $('Patient Context Result').first().json }}"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "workflow_id",
+              "displayName": "workflow_id",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "case_id",
+              "displayName": "case_id",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "patient_id",
+              "displayName": "patient_id",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "document_result",
+              "displayName": "document_result",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "object",
+              "removed": false
+            },
+            {
+              "id": "patient_context",
+              "displayName": "patient_context",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "object",
+              "removed": false
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {
+          "waitForSubWorkflow": true
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 2,
+      "waitBetweenTries": 5000,
+      "onError": "continueErrorOutput"
+    },
+    {
+      "id": "17f16912-284c-4135-82d1-7ce4e46f0212",
+      "name": "Clinical Analysis Result",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        2500,
+        200
+      ],
+      "parameters": {
+        "mode": "manual",
+        "duplicateItem": false,
+        "assignments": {
+          "assignments": [
+            {
+              "id": "field_1",
+              "name": "workflow_id",
+              "value": "={{ $json.workflow_id || $('Enrich Request Metadata').first().json.workflow_id }}",
+              "type": "string"
+            },
+            {
+              "id": "field_2",
+              "name": "case_id",
+              "value": "={{ $json.case_id || $('Enrich Request Metadata').first().json.body.case_id }}",
+              "type": "string"
+            },
+            {
+              "id": "field_3",
+              "name": "patient_id",
+              "value": "={{ $json.patient_id || $('Enrich Request Metadata').first().json.body.patient_id }}",
+              "type": "string"
+            },
+            {
+              "id": "field_4",
+              "name": "agent_name",
+              "value": "={{ $json.agent_name || 'clinical_analysis' }}",
+              "type": "string"
+            },
+            {
+              "id": "field_5",
+              "name": "status",
+              "value": "={{ $json.agent_name ? $json.status : 'failed' }}",
+              "type": "string"
+            },
+            {
+              "id": "field_6",
+              "name": "data",
+              "value": "={{ $json.agent_name ? ($json.data || {}) : ({}) }}",
+              "type": "object"
+            },
+            {
+              "id": "field_7",
+              "name": "errors",
+              "value": "={{ $json.agent_name ? ($json.errors || []) : ([{ code: 'subworkflow_error', message: $json.error?.message || $json.message || 'Sub-workflow execution failed' }]) }}",
+              "type": "array"
+            },
+            {
+              "id": "field_8",
+              "name": "metadata",
+              "value": "={{ $json.agent_name ? ($json.metadata || { created_at: $now.toISO(), source_references: [] }) : ({ created_at: $now.toISO(), source_references: [] }) }}",
+              "type": "object"
+            }
+          ]
+        },
+        "includeOtherFields": false,
+        "options": {}
+      }
+    },
+    {
+      "id": "a8b24f80-ed47-4bfb-8f18-1a1701e89acc",
+      "name": "If Clinical Analysis Succeeded",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.3,
+      "position": [
+        2620,
+        200
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 3
+          },
+          "combinator": "and",
+          "conditions": [
+            {
+              "id": "fae939ad-c798-4e1f-87af-430b8143aad3",
+              "leftValue": "={{ ['success', 'partial'].includes($json.status) }}",
+              "rightValue": false,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ]
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "6e76af9a-2d8d-4153-8fb6-66edb82e4d32",
+      "name": "Call WF_05 Medical Research Agent",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.3,
+      "position": [
+        2740,
+        200
+      ],
+      "parameters": {
+        "workflowId": {
+          "__rl": true,
+          "value": "RcCMmvrouJzNirKh",
+          "mode": "id",
+          "cachedResultName": "WF_05_Medical_Research_Agent"
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "workflow_id": "={{ $('Enrich Request Metadata').first().json.workflow_id }}",
+            "case_id": "={{ $('Enrich Request Metadata').first().json.body.case_id }}",
+            "patient_id": "={{ $('Enrich Request Metadata').first().json.body.patient_id }}",
+            "clinical_query": "={{ ($('Document Result').first().json.data?.structured_document?.clinical_search_terms || []).join(' ') || $('Enrich Request Metadata').first().json.body.clinical_document?.finding || 'clinical case review' }}",
+            "age_band": "={{ $('Document Result').first().json.data?.pseudonymized_patient?.age_band || 'unspecified' }}",
+            "sex": "={{ $('Document Result').first().json.data?.pseudonymized_patient?.sex || 'unspecified' }}"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "workflow_id",
+              "displayName": "workflow_id",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "case_id",
+              "displayName": "case_id",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "patient_id",
+              "displayName": "patient_id",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "clinical_query",
+              "displayName": "clinical_query",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "age_band",
+              "displayName": "age_band",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "sex",
+              "displayName": "sex",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {
+          "waitForSubWorkflow": true
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 2,
+      "waitBetweenTries": 5000,
+      "onError": "continueErrorOutput"
+    },
+    {
+      "id": "5ba64692-c332-41e6-8a8b-2e29b813a6ea",
+      "name": "Medical Research Result",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        2980,
+        200
+      ],
+      "parameters": {
+        "mode": "manual",
+        "duplicateItem": false,
+        "assignments": {
+          "assignments": [
+            {
+              "id": "field_1",
+              "name": "workflow_id",
+              "value": "={{ $json.workflow_id || $('Enrich Request Metadata').first().json.workflow_id }}",
+              "type": "string"
+            },
+            {
+              "id": "field_2",
+              "name": "case_id",
+              "value": "={{ $json.case_id || $('Enrich Request Metadata').first().json.body.case_id }}",
+              "type": "string"
+            },
+            {
+              "id": "field_3",
+              "name": "patient_id",
+              "value": "={{ $json.patient_id || $('Enrich Request Metadata').first().json.body.patient_id }}",
+              "type": "string"
+            },
+            {
+              "id": "field_4",
+              "name": "agent_name",
+              "value": "={{ $json.agent_name || 'medical_research' }}",
+              "type": "string"
+            },
+            {
+              "id": "field_5",
+              "name": "status",
+              "value": "={{ $json.agent_name ? $json.status : 'failed' }}",
+              "type": "string"
+            },
+            {
+              "id": "field_6",
+              "name": "data",
+              "value": "={{ $json.agent_name ? ($json.data || {}) : ({}) }}",
+              "type": "object"
+            },
+            {
+              "id": "field_7",
+              "name": "errors",
+              "value": "={{ $json.agent_name ? ($json.errors || []) : ([{ code: 'subworkflow_error', message: $json.error?.message || $json.message || 'Sub-workflow execution failed' }]) }}",
+              "type": "array"
+            },
+            {
+              "id": "field_8",
+              "name": "metadata",
+              "value": "={{ $json.agent_name ? ($json.metadata || { created_at: $now.toISO(), source_references: [] }) : ({ created_at: $now.toISO(), source_references: [] }) }}",
+              "type": "object"
+            }
+          ]
+        },
+        "includeOtherFields": false,
+        "options": {}
+      }
+    },
+    {
+      "id": "af928481-f685-44ad-8342-1a1017f9e1e4",
+      "name": "If Medical Research Succeeded",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.3,
+      "position": [
+        3100,
+        200
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 3
+          },
+          "combinator": "and",
+          "conditions": [
+            {
+              "id": "a7311b81-7ef1-4ab4-80fb-ce22f5778ec6",
+              "leftValue": "={{ ['success', 'partial'].includes($json.status) }}",
+              "rightValue": false,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ]
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "e7e60bfb-6e24-4c3c-872e-3d0eb99b9a76",
+      "name": "Call WF_06 Guidelines Agent",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.3,
+      "position": [
+        3220,
+        200
+      ],
+      "parameters": {
+        "workflowId": {
+          "__rl": true,
+          "value": "yZspV8duTuHNVvRk",
+          "mode": "id",
+          "cachedResultName": "WF_06_Guidelines_Agent"
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "workflow_id": "={{ $('Enrich Request Metadata').first().json.workflow_id }}",
+            "case_id": "={{ $('Enrich Request Metadata').first().json.body.case_id }}",
+            "patient_id": "={{ $('Enrich Request Metadata').first().json.body.patient_id }}",
+            "clinical_topic": "={{ ($('Document Result').first().json.data?.structured_document?.extracted_findings || []).join(' ') || $('Enrich Request Metadata').first().json.body.clinical_document?.finding || '' }}",
+            "jurisdiction": "={{ $('Enrich Request Metadata').first().json.body.jurisdiction || 'India' }}",
+            "population": "={{ ($('Document Result').first().json.data?.pseudonymized_patient?.age_band || 'Adult') + ' ' + ($('Document Result').first().json.data?.pseudonymized_patient?.sex || '') }}",
+            "rag_reference_evidence": "={{ $('Enrich Request Metadata').first().json.body.rag_reference_evidence || [] }}"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "workflow_id",
+              "displayName": "workflow_id",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "case_id",
+              "displayName": "case_id",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "patient_id",
+              "displayName": "patient_id",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "clinical_topic",
+              "displayName": "clinical_topic",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "jurisdiction",
+              "displayName": "jurisdiction",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "population",
+              "displayName": "population",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "rag_reference_evidence",
+              "displayName": "rag_reference_evidence",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "array",
+              "removed": false
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {
+          "waitForSubWorkflow": true
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 2,
+      "waitBetweenTries": 5000,
+      "onError": "continueErrorOutput"
+    },
+    {
+      "id": "bb01f8b8-0508-4822-828d-b62a28e02be8",
+      "name": "Guidelines Result",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        3460,
+        200
+      ],
+      "parameters": {
+        "mode": "manual",
+        "duplicateItem": false,
+        "assignments": {
+          "assignments": [
+            {
+              "id": "field_1",
+              "name": "workflow_id",
+              "value": "={{ $json.workflow_id || $('Enrich Request Metadata').first().json.workflow_id }}",
+              "type": "string"
+            },
+            {
+              "id": "field_2",
+              "name": "case_id",
+              "value": "={{ $json.case_id || $('Enrich Request Metadata').first().json.body.case_id }}",
+              "type": "string"
+            },
+            {
+              "id": "field_3",
+              "name": "patient_id",
+              "value": "={{ $json.patient_id || $('Enrich Request Metadata').first().json.body.patient_id }}",
+              "type": "string"
+            },
+            {
+              "id": "field_4",
+              "name": "agent_name",
+              "value": "={{ $json.agent_name || 'guidelines' }}",
+              "type": "string"
+            },
+            {
+              "id": "field_5",
+              "name": "status",
+              "value": "={{ $json.agent_name ? $json.status : 'failed' }}",
+              "type": "string"
+            },
+            {
+              "id": "field_6",
+              "name": "data",
+              "value": "={{ $json.agent_name ? ($json.data || {}) : ({}) }}",
+              "type": "object"
+            },
+            {
+              "id": "field_7",
+              "name": "errors",
+              "value": "={{ $json.agent_name ? ($json.errors || []) : ([{ code: 'subworkflow_error', message: $json.error?.message || $json.message || 'Sub-workflow execution failed' }]) }}",
+              "type": "array"
+            },
+            {
+              "id": "field_8",
+              "name": "metadata",
+              "value": "={{ $json.agent_name ? ($json.metadata || { created_at: $now.toISO(), source_references: [] }) : ({ created_at: $now.toISO(), source_references: [] }) }}",
+              "type": "object"
+            }
+          ]
+        },
+        "includeOtherFields": false,
+        "options": {}
+      }
+    },
+    {
+      "id": "aa401142-e857-422e-8323-a191a9dcb499",
+      "name": "If Guidelines Succeeded",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.3,
+      "position": [
+        3580,
+        200
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 3
+          },
+          "combinator": "and",
+          "conditions": [
+            {
+              "id": "c78d2acb-041a-47cd-850d-d66dccc2721f",
+              "leftValue": "={{ ['success', 'partial'].includes($json.status) }}",
+              "rightValue": false,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ]
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "2b8891b7-aff3-4e68-8179-c726af3410b2",
+      "name": "Call WF_07 Evidence Agent",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.3,
+      "position": [
+        3700,
+        200
+      ],
+      "parameters": {
+        "workflowId": {
+          "__rl": true,
+          "value": "3CBdP1wlLhB3AqEz",
+          "mode": "id",
+          "cachedResultName": "WF_07_Evidence_Agent"
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "workflow_id": "={{ $('Enrich Request Metadata').first().json.workflow_id }}",
+            "case_id": "={{ $('Enrich Request Metadata').first().json.body.case_id }}",
+            "patient_id": "={{ $('Enrich Request Metadata').first().json.body.patient_id }}",
+            "clinical_analysis": "={{ $('Clinical Analysis Result').first().json }}",
+            "research_result": "={{ $('Medical Research Result').first().json }}",
+            "guidelines_result": "={{ $('Guidelines Result').first().json }}"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "workflow_id",
+              "displayName": "workflow_id",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "case_id",
+              "displayName": "case_id",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "patient_id",
+              "displayName": "patient_id",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "clinical_analysis",
+              "displayName": "clinical_analysis",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "object",
+              "removed": false
+            },
+            {
+              "id": "research_result",
+              "displayName": "research_result",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "object",
+              "removed": false
+            },
+            {
+              "id": "guidelines_result",
+              "displayName": "guidelines_result",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "object",
+              "removed": false
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {
+          "waitForSubWorkflow": true
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 2,
+      "waitBetweenTries": 5000,
+      "onError": "continueErrorOutput"
+    },
+    {
+      "id": "12479561-aebf-4664-8135-234dff76ff3a",
+      "name": "Evidence Result",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        3940,
+        200
+      ],
+      "parameters": {
+        "mode": "manual",
+        "duplicateItem": false,
+        "assignments": {
+          "assignments": [
+            {
+              "id": "field_1",
+              "name": "workflow_id",
+              "value": "={{ $json.workflow_id || $('Enrich Request Metadata').first().json.workflow_id }}",
+              "type": "string"
+            },
+            {
+              "id": "field_2",
+              "name": "case_id",
+              "value": "={{ $json.case_id || $('Enrich Request Metadata').first().json.body.case_id }}",
+              "type": "string"
+            },
+            {
+              "id": "field_3",
+              "name": "patient_id",
+              "value": "={{ $json.patient_id || $('Enrich Request Metadata').first().json.body.patient_id }}",
+              "type": "string"
+            },
+            {
+              "id": "field_4",
+              "name": "agent_name",
+              "value": "={{ $json.agent_name || 'evidence_verification' }}",
+              "type": "string"
+            },
+            {
+              "id": "field_5",
+              "name": "status",
+              "value": "={{ $json.agent_name ? $json.status : 'failed' }}",
+              "type": "string"
+            },
+            {
+              "id": "field_6",
+              "name": "data",
+              "value": "={{ $json.agent_name ? ($json.data || {}) : ({}) }}",
+              "type": "object"
+            },
+            {
+              "id": "field_7",
+              "name": "errors",
+              "value": "={{ $json.agent_name ? ($json.errors || []) : ([{ code: 'subworkflow_error', message: $json.error?.message || $json.message || 'Sub-workflow execution failed' }]) }}",
+              "type": "array"
+            },
+            {
+              "id": "field_8",
+              "name": "metadata",
+              "value": "={{ $json.agent_name ? ($json.metadata || { created_at: $now.toISO(), source_references: [] }) : ({ created_at: $now.toISO(), source_references: [] }) }}",
+              "type": "object"
+            }
+          ]
+        },
+        "includeOtherFields": false,
+        "options": {}
+      }
+    },
+    {
+      "id": "20bcd45d-17f6-4bec-891e-b3e7416e76bb",
+      "name": "If Evidence Agent Succeeded",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.3,
+      "position": [
+        4060,
+        200
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 3
+          },
+          "combinator": "and",
+          "conditions": [
+            {
+              "id": "fa293367-b7d9-41db-84cd-eed257390187",
+              "leftValue": "={{ ['success', 'partial'].includes($json.status) }}",
+              "rightValue": false,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ]
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "0282b951-9f9f-42a6-8f10-eca061a2f773",
+      "name": "If Evidence Sufficient",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.3,
+      "position": [
+        4180,
+        200
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 3
+          },
+          "combinator": "and",
+          "conditions": [
+            {
+              "id": "7a263000-3475-42c8-8846-d229f94f2533",
+              "leftValue": "={{ \n  ['success', 'partial'].includes($json.status) &&\n  Array.isArray($json.data?.claim_verifications) &&\n  $json.data.claim_verifications.some(\n    (claim) =>\n      claim.provenance_verified === true &&\n      typeof claim.source_id === 'string' &&\n      claim.source_id.trim() !== '' &&\n      claim.source_id !== 'NONE' &&\n      claim.verification_status === 'Supported'\n  )\n}}",
+              "rightValue": false,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ]
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "1e77a3ec-65ea-4f9d-834b-1dec9b8fc2b5",
+      "name": "Return Recommendation Blocked Envelope",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        3940,
+        520
+      ],
+      "parameters": {
+        "mode": "manual",
+        "duplicateItem": false,
+        "assignments": {
+          "assignments": [
+            {
+              "id": "field_1",
+              "name": "workflow_id",
+              "value": "={{ $('Enrich Request Metadata').first().json.workflow_id }}",
+              "type": "string"
+            },
+            {
+              "id": "field_2",
+              "name": "case_id",
+              "value": "={{ $('Enrich Request Metadata').first().json.body.case_id }}",
+              "type": "string"
+            },
+            {
+              "id": "field_3",
+              "name": "patient_id",
+              "value": "={{ $('Enrich Request Metadata').first().json.body.patient_id }}",
+              "type": "string"
+            },
+            {
+              "id": "field_4",
+              "name": "agent_name",
+              "value": "recommendation",
+              "type": "string"
+            },
+            {
+              "id": "field_5",
+              "name": "status",
+              "value": "blocked",
+              "type": "string"
+            },
+            {
+              "id": "field_6",
+              "name": "data",
+              "value": "={{ ({\n            clinician_options: [],\n            clarifying_questions: [],\n            missing_information_impact: \"Recommendation generation was blocked because no provenance-verified supported or partially supported evidence claim was available.\",\n            safety_notice: \"No AI-generated recommendations were produced. Clinician assessment and independent review are required.\"\n          }) }}",
+              "type": "object"
+            },
+            {
+              "id": "field_7",
+              "name": "errors",
+              "value": "={{ ([{\n            code: 'evidence_gate_blocked',\n            message: 'Insufficient verified evidence. Recommendation Agent was not executed.'\n          }]) }}",
+              "type": "array"
+            },
+            {
+              "id": "field_8",
+              "name": "metadata",
+              "value": "={{ ({\n            created_at: $now.toISO(),\n            source_references: []\n          }) }}",
+              "type": "object"
+            }
+          ]
+        },
+        "includeOtherFields": false,
+        "options": {}
+      }
+    },
+    {
+      "id": "1ea91c23-425a-4794-8259-8ea49ea28e97",
+      "name": "Call WF_08 Recommendation Agent",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.3,
+      "position": [
+        4180,
+        200
+      ],
+      "parameters": {
+        "workflowId": {
+          "__rl": true,
+          "value": "GcEuwJOsPksGGwgA",
+          "mode": "id",
+          "cachedResultName": "WF_08_Recommendation_Agent"
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "workflow_id": "={{ $('Enrich Request Metadata').first().json.workflow_id }}",
+            "case_id": "={{ $('Enrich Request Metadata').first().json.body.case_id }}",
+            "patient_id": "={{ $('Enrich Request Metadata').first().json.body.patient_id }}",
+            "clinical_analysis": "={{ $('Clinical Analysis Result').first().json }}",
+            "evidence_result": "={{ $('Evidence Result').first().json }}",
+            "patient_context": "={{ $('Patient Context Result').first().json }}"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "workflow_id",
+              "displayName": "workflow_id",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "case_id",
+              "displayName": "case_id",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "patient_id",
+              "displayName": "patient_id",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "clinical_analysis",
+              "displayName": "clinical_analysis",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "object",
+              "removed": false
+            },
+            {
+              "id": "evidence_result",
+              "displayName": "evidence_result",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "object",
+              "removed": false
+            },
+            {
+              "id": "patient_context",
+              "displayName": "patient_context",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "object",
+              "removed": false
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {
+          "waitForSubWorkflow": true
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 2,
+      "waitBetweenTries": 5000,
+      "onError": "continueErrorOutput"
+    },
+    {
+      "id": "9ebeb44d-fa7c-4146-8321-ae8f7587e9ef",
+      "name": "Recommendation Result",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        4420,
+        200
+      ],
+      "parameters": {
+        "mode": "manual",
+        "duplicateItem": false,
+        "assignments": {
+          "assignments": [
+            {
+              "id": "field_1",
+              "name": "workflow_id",
+              "value": "={{ $json.workflow_id || $('Enrich Request Metadata').first().json.workflow_id }}",
+              "type": "string"
+            },
+            {
+              "id": "field_2",
+              "name": "case_id",
+              "value": "={{ $json.case_id || $('Enrich Request Metadata').first().json.body.case_id }}",
+              "type": "string"
+            },
+            {
+              "id": "field_3",
+              "name": "patient_id",
+              "value": "={{ $json.patient_id || $('Enrich Request Metadata').first().json.body.patient_id }}",
+              "type": "string"
+            },
+            {
+              "id": "field_4",
+              "name": "agent_name",
+              "value": "={{ $json.agent_name || 'recommendation' }}",
+              "type": "string"
+            },
+            {
+              "id": "field_5",
+              "name": "status",
+              "value": "={{ $json.agent_name ? $json.status : 'failed' }}",
+              "type": "string"
+            },
+            {
+              "id": "field_6",
+              "name": "data",
+              "value": "={{ $json.agent_name ? ($json.data || {}) : ({}) }}",
+              "type": "object"
+            },
+            {
+              "id": "field_7",
+              "name": "errors",
+              "value": "={{ $json.agent_name ? ($json.errors || []) : ([{ code: 'subworkflow_error', message: $json.error?.message || $json.message || 'Sub-workflow execution failed' }]) }}",
+              "type": "array"
+            },
+            {
+              "id": "field_8",
+              "name": "metadata",
+              "value": "={{ $json.agent_name ? ($json.metadata || { created_at: $now.toISO(), source_references: [] }) : ({ created_at: $now.toISO(), source_references: [] }) }}",
+              "type": "object"
+            }
+          ]
+        },
+        "includeOtherFields": false,
+        "options": {}
+      }
+    },
+    {
+      "id": "25c64590-4bb5-4366-8685-6a10bd2462fe",
+      "name": "If Recommendation Agent Succeeded",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.3,
+      "position": [
+        4540,
+        200
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 3
+          },
+          "combinator": "and",
+          "conditions": [
+            {
+              "id": "1a12824d-9d7e-4e81-88c2-b20dd70efcc9",
+              "leftValue": "={{ ['success', 'partial', 'blocked'].includes($json.status) }}",
+              "rightValue": false,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ]
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "ddee53c7-71dd-4d3c-8103-923021d1e03e",
+      "name": "Call WF_09 Report Agent",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.3,
+      "position": [
+        4660,
+        200
+      ],
+      "parameters": {
+        "workflowId": {
+          "__rl": true,
+          "value": "cYgwJBU0ztxlPR0H",
+          "mode": "id",
+          "cachedResultName": "WF_09_Report_Agent"
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "workflow_id": "={{ $('Enrich Request Metadata').first().json.workflow_id }}",
+            "case_id": "={{ $('Enrich Request Metadata').first().json.body.case_id }}",
+            "patient_id": "={{ $('Enrich Request Metadata').first().json.body.patient_id }}",
+            "document_envelope": "={{ $('Document Result').first().json }}",
+            "patient_context_envelope": "={{ $('Patient Context Result').first().json }}",
+            "analysis_envelope": "={{ $('Clinical Analysis Result').first().json }}",
+            "research_envelope": "={{ $('Medical Research Result').first().json }}",
+            "guidelines_envelope": "={{ $('Guidelines Result').first().json }}",
+            "evidence_envelope": "={{ $('Evidence Result').first().json }}",
+            "recommendation_envelope": "={{ $('Recommendation Result').first().json }}"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "workflow_id",
+              "displayName": "workflow_id",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "case_id",
+              "displayName": "case_id",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "patient_id",
+              "displayName": "patient_id",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "document_envelope",
+              "displayName": "document_envelope",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "object",
+              "removed": false
+            },
+            {
+              "id": "patient_context_envelope",
+              "displayName": "patient_context_envelope",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "object",
+              "removed": false
+            },
+            {
+              "id": "analysis_envelope",
+              "displayName": "analysis_envelope",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "object",
+              "removed": false
+            },
+            {
+              "id": "research_envelope",
+              "displayName": "research_envelope",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "object",
+              "removed": false
+            },
+            {
+              "id": "guidelines_envelope",
+              "displayName": "guidelines_envelope",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "object",
+              "removed": false
+            },
+            {
+              "id": "evidence_envelope",
+              "displayName": "evidence_envelope",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "object",
+              "removed": false
+            },
+            {
+              "id": "recommendation_envelope",
+              "displayName": "recommendation_envelope",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "object",
+              "removed": false
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {
+          "waitForSubWorkflow": true
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 2,
+      "waitBetweenTries": 5000,
+      "onError": "continueErrorOutput"
+    },
+    {
+      "id": "e6ddd0e4-d17c-4a6d-8541-9dda1b1902f3",
+      "name": "Report Result",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        4900,
+        200
+      ],
+      "parameters": {
+        "mode": "manual",
+        "duplicateItem": false,
+        "assignments": {
+          "assignments": [
+            {
+              "id": "field_1",
+              "name": "workflow_id",
+              "value": "={{ $json.workflow_id || $('Enrich Request Metadata').first().json.workflow_id }}",
+              "type": "string"
+            },
+            {
+              "id": "field_2",
+              "name": "case_id",
+              "value": "={{ $json.case_id || $('Enrich Request Metadata').first().json.body.case_id }}",
+              "type": "string"
+            },
+            {
+              "id": "field_3",
+              "name": "patient_id",
+              "value": "={{ $json.patient_id || $('Enrich Request Metadata').first().json.body.patient_id }}",
+              "type": "string"
+            },
+            {
+              "id": "field_4",
+              "name": "agent_name",
+              "value": "={{ $json.agent_name || 'report' }}",
+              "type": "string"
+            },
+            {
+              "id": "field_5",
+              "name": "status",
+              "value": "={{ $json.agent_name ? $json.status : 'failed' }}",
+              "type": "string"
+            },
+            {
+              "id": "field_6",
+              "name": "data",
+              "value": "={{ $json.agent_name ? ($json.data || {}) : ({}) }}",
+              "type": "object"
+            },
+            {
+              "id": "field_7",
+              "name": "errors",
+              "value": "={{ $json.agent_name ? ($json.errors || []) : ([{ code: 'subworkflow_error', message: $json.error?.message || $json.message || 'Sub-workflow execution failed' }]) }}",
+              "type": "array"
+            },
+            {
+              "id": "field_8",
+              "name": "metadata",
+              "value": "={{ $json.agent_name ? ($json.metadata || { created_at: $now.toISO(), source_references: [] }) : ({ created_at: $now.toISO(), source_references: [] }) }}",
+              "type": "object"
+            }
+          ]
+        },
+        "includeOtherFields": false,
+        "options": {}
+      }
+    },
+    {
+      "id": "4ca28b02-44bb-4768-82e4-5150608cc6c4",
+      "name": "If Report Succeeded",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.3,
+      "position": [
+        5020,
+        200
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 3
+          },
+          "combinator": "and",
+          "conditions": [
+            {
+              "id": "0c14b707-bf16-437c-81aa-dd27895e173e",
+              "leftValue": "={{ ['success', 'partial'].includes($json.status) }}",
+              "rightValue": false,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ]
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "dffeb01d-f304-4db7-8d21-2574f28b0190",
+      "name": "Respond 200 Traceable Draft Report",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.5,
+      "position": [
+        5140,
+        200
+      ],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ $json }}",
+        "options": {
+          "responseCode": 200,
+          "responseHeaders": {
+            "entries": [
+              {
+                "name": "Content-Type",
+                "value": "application/json"
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": "c962a94e-bc99-4e88-81b4-a84fc3047bcb",
+      "name": "Respond 502 Agent Execution Failed",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.5,
+      "position": [
+        5140,
+        650
+      ],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ ({\n  status: \"error\",\n  error: \"agent_execution_failed\",\n  workflow_id: $json.workflow_id,\n  case_id: $json.case_id,\n  processing_status: \"agent_execution_failed\",\n  failed_stage: $json.agent_name || \"unknown\",\n  doctor_review_status: \"clinician_review_required\",\n  message: \"A required processing stage could not be completed. No successful clinical report is available.\"\n}) }}",
+        "options": {
+          "responseCode": 502,
+          "responseHeaders": {
+            "entries": [
+              {
+                "name": "Content-Type",
+                "value": "application/json"
+              }
+            ]
+          }
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Webhook": {
+      "main": [
+        [
+          {
+            "node": "Enrich Request Metadata",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Enrich Request Metadata": {
+      "main": [
+        [
+          {
+            "node": "Validate Request Schema",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Validate Request Schema": {
+      "main": [
+        [
+          {
+            "node": "If Request Valid",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "If Request Valid": {
+      "main": [
+        [
+          {
+            "node": "Call WF_02 Document Agent",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Respond 400 Invalid Request",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Call WF_02 Document Agent": {
+      "main": [
+        [
+          {
+            "node": "Document Result",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Document Result",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Document Result": {
+      "main": [
+        [
+          {
+            "node": "If Document Agent Succeeded",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "If Document Agent Succeeded": {
+      "main": [
+        [
+          {
+            "node": "If Privacy Gate Passed",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Respond 502 Agent Execution Failed",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "If Privacy Gate Passed": {
+      "main": [
+        [
+          {
+            "node": "Call WF_03 Patient Context Agent",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Respond 422 Privacy Gate Blocked",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Call WF_03 Patient Context Agent": {
+      "main": [
+        [
+          {
+            "node": "Patient Context Result",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Patient Context Result",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Patient Context Result": {
+      "main": [
+        [
+          {
+            "node": "If Patient Context Succeeded",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "If Patient Context Succeeded": {
+      "main": [
+        [
+          {
+            "node": "Call WF_04 Clinical Analysis Agent",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Respond 502 Agent Execution Failed",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Call WF_04 Clinical Analysis Agent": {
+      "main": [
+        [
+          {
+            "node": "Clinical Analysis Result",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Clinical Analysis Result",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Clinical Analysis Result": {
+      "main": [
+        [
+          {
+            "node": "If Clinical Analysis Succeeded",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "If Clinical Analysis Succeeded": {
+      "main": [
+        [
+          {
+            "node": "Call WF_05 Medical Research Agent",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Respond 502 Agent Execution Failed",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Call WF_05 Medical Research Agent": {
+      "main": [
+        [
+          {
+            "node": "Medical Research Result",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Medical Research Result",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Medical Research Result": {
+      "main": [
+        [
+          {
+            "node": "If Medical Research Succeeded",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "If Medical Research Succeeded": {
+      "main": [
+        [
+          {
+            "node": "Call WF_06 Guidelines Agent",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Respond 502 Agent Execution Failed",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Call WF_06 Guidelines Agent": {
+      "main": [
+        [
+          {
+            "node": "Guidelines Result",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Guidelines Result",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Guidelines Result": {
+      "main": [
+        [
+          {
+            "node": "If Guidelines Succeeded",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "If Guidelines Succeeded": {
+      "main": [
+        [
+          {
+            "node": "Call WF_07 Evidence Agent",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Respond 502 Agent Execution Failed",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Call WF_07 Evidence Agent": {
+      "main": [
+        [
+          {
+            "node": "Evidence Result",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Evidence Result",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Call WF_08 Recommendation Agent": {
+      "main": [
+        [
+          {
+            "node": "Recommendation Result",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Recommendation Result",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Recommendation Result": {
+      "main": [
+        [
+          {
+            "node": "If Recommendation Agent Succeeded",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "If Recommendation Agent Succeeded": {
+      "main": [
+        [
+          {
+            "node": "Call WF_09 Report Agent",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Respond 502 Agent Execution Failed",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Call WF_09 Report Agent": {
+      "main": [
+        [
+          {
+            "node": "Report Result",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Report Result",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Report Result": {
+      "main": [
+        [
+          {
+            "node": "If Report Succeeded",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "If Report Succeeded": {
+      "main": [
+        [
+          {
+            "node": "Respond 200 Traceable Draft Report",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Respond 502 Agent Execution Failed",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Evidence Result": {
+      "main": [
+        [
+          {
+            "node": "If Evidence Agent Succeeded",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "If Evidence Agent Succeeded": {
+      "main": [
+        [
+          {
+            "node": "If Evidence Sufficient",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Respond 502 Agent Execution Failed",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "If Evidence Sufficient": {
+      "main": [
+        [
+          {
+            "node": "Call WF_08 Recommendation Agent",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Return Recommendation Blocked Envelope",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Return Recommendation Blocked Envelope": {
+      "main": [
+        [
+          {
+            "node": "Recommendation Result",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  }
+}

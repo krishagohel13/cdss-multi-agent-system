@@ -1,0 +1,312 @@
+{
+  "name": "WF_08_Recommendation_Agent",
+  "nodes": [
+    {
+      "id": "cd73b1ec-21ce-4527-8206-f9ebd7dfd2b9",
+      "name": "Recommendation Agent Overview",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        40,
+        20
+      ],
+      "parameters": {
+        "content": "### WF_08 Recommendation Agent\nDrafts cautious, evidence-linked options for clinician consideration using verified/qualified evidence only. Never issues a diagnosis, prescription, or order.",
+        "width": 560,
+        "height": 140,
+        "color": 5
+      }
+    },
+    {
+      "id": "cc259c8f-8571-424c-8b1a-2494bfee6bfe",
+      "name": "When Executed by Another Workflow",
+      "type": "n8n-nodes-base.executeWorkflowTrigger",
+      "typeVersion": 1.1,
+      "position": [
+        80,
+        260
+      ],
+      "parameters": {
+        "workflowInputs": {
+          "values": [
+            {
+              "name": "workflow_id",
+              "type": "string"
+            },
+            {
+              "name": "case_id",
+              "type": "string"
+            },
+            {
+              "name": "patient_id",
+              "type": "string"
+            },
+            {
+              "name": "clinical_analysis",
+              "type": "object"
+            },
+            {
+              "name": "evidence_result",
+              "type": "object"
+            },
+            {
+              "name": "patient_context",
+              "type": "object"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "c2f0f5f8-e115-4f5a-86bb-b333668a86e5",
+      "name": "Recommendation Drafting Agent",
+      "type": "@n8n/n8n-nodes-langchain.agent",
+      "typeVersion": 3.1,
+      "position": [
+        440,
+        220
+      ],
+      "onError": "continueErrorOutput",
+      "parameters": {
+        "promptType": "define",
+        "text": "={{ \"Draft cautious, evidence-linked clinician review options using ONLY verified/qualified evidence below.\\n\\nClinical Analysis:\\n\" + JSON.stringify($json.clinical_analysis) + \"\\n\\nEvidence Verification Gate Result:\\n\" + JSON.stringify($json.evidence_result) + \"\\n\\nPatient Context:\\n\" + JSON.stringify($json.patient_context) }}",
+        "hasOutputParser": true,
+        "options": {
+          "systemMessage": "You are the Recommendation Agent in a Clinical Decision Support System assisting a qualified doctor. STRICT RULES: (1) Present cautious, evidence-linked options and clarifying questions for the doctor â€” NEVER commands. (2) Rely ONLY on items verified as \"Supported\" or \"Partially supported\" (explicitly noting qualification), and surface \"Conflicting\" or \"Not verified\" gaps transparently. NEVER treat \"Unsupported\" items as evidence-based. (3) NEVER issue a diagnosis, NEVER prescribe medication, NEVER authorize treatment or clinical orders. (4) Always explain uncertainty, contraindications, and missing information. Output raw JSON only matching the schema.",
+          "maxIterations": 10
+        }
+      }
+    },
+    {
+      "id": "3406149a-0b11-4828-8977-0f445cbe9d9b",
+      "name": "Recommendation Drafting Agent Model",
+      "type": "@n8n/n8n-nodes-langchain.lmChatGoogleGemini",
+      "typeVersion": 1.2,
+      "position": [
+        300,
+        460
+      ],
+      "parameters": {
+        "modelName": "models/gemini-3-flash-preview",
+        "options": {
+          "temperature": 0.1
+        }
+      },
+      "credentials": {
+        "googlePalmApi": {
+          "id": "GEFV1SdW7aNUTSPJ",
+          "name": "Google Gemini(PaLM) Api account"
+        }
+      }
+    },
+    {
+      "id": "2af39307-7b2b-40ac-81fe-813bf30570ba",
+      "name": "Recommendation Drafting Agent Parser",
+      "type": "@n8n/n8n-nodes-langchain.outputParserStructured",
+      "typeVersion": 1.3,
+      "position": [
+        580,
+        460
+      ],
+      "parameters": {
+        "schemaType": "manual",
+        "inputSchema": "{\n  \"type\": \"object\",\n  \"properties\": {\n    \"clinician_options\": {\n      \"type\": \"array\",\n      \"items\": {\n        \"type\": \"object\",\n        \"properties\": {\n          \"option_title\": {\n            \"type\": \"string\"\n          },\n          \"rationale\": {\n            \"type\": \"string\"\n          },\n          \"supporting_source_ids\": {\n            \"type\": \"array\",\n            \"items\": {\n              \"type\": \"string\"\n            }\n          },\n          \"evidence_strength\": {\n            \"type\": \"string\"\n          },\n          \"uncertainty_and_contraindications\": {\n            \"type\": \"string\"\n          }\n        },\n        \"required\": [\n          \"option_title\",\n          \"rationale\",\n          \"supporting_source_ids\",\n          \"evidence_strength\",\n          \"uncertainty_and_contraindications\"\n        ]\n      }\n    },\n    \"clarifying_questions_for_doctor\": {\n      \"type\": \"array\",\n      \"items\": {\n        \"type\": \"string\"\n      }\n    },\n    \"missing_information_impact\": {\n      \"type\": \"array\",\n      \"items\": {\n        \"type\": \"string\"\n      }\n    },\n    \"safety_notice\": {\n      \"type\": \"string\"\n    }\n  },\n  \"required\": [\n    \"clinician_options\",\n    \"clarifying_questions_for_doctor\",\n    \"missing_information_impact\",\n    \"safety_notice\"\n  ]\n}",
+        "autoFix": false,
+        "customizeRetryPrompt": false,
+        "prompt": "Instructions:\n--------------\n{instructions}\n--------------\nCompletion:\n--------------\n{completion}\n--------------\nError:\n--------------\n{error}\n--------------\n\nValidate the JSON against the schema.\nDo not generate or repair new content.\nRespond with raw JSON only.\nDo not wrap the output in a markdown code block."
+      }
+    },
+    {
+      "id": "25479e8b-43f4-4cfe-811f-caaabfc13a79",
+      "name": "Return Recommendation Envelope",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        820,
+        140
+      ],
+      "parameters": {
+        "mode": "manual",
+        "duplicateItem": false,
+        "assignments": {
+          "assignments": [
+            {
+              "id": "field_1",
+              "name": "workflow_id",
+              "value": "={{ $('When Executed by Another Workflow').first().json.workflow_id }}",
+              "type": "string"
+            },
+            {
+              "id": "field_2",
+              "name": "case_id",
+              "value": "={{ $('When Executed by Another Workflow').first().json.case_id }}",
+              "type": "string"
+            },
+            {
+              "id": "field_3",
+              "name": "patient_id",
+              "value": "={{ $('When Executed by Another Workflow').first().json.patient_id }}",
+              "type": "string"
+            },
+            {
+              "id": "field_4",
+              "name": "agent_name",
+              "value": "recommendation",
+              "type": "string"
+            },
+            {
+              "id": "field_5",
+              "name": "status",
+              "value": "success",
+              "type": "string"
+            },
+            {
+              "id": "field_6",
+              "name": "data",
+              "value": "={{ $json.output }}",
+              "type": "object"
+            },
+            {
+              "id": "field_7",
+              "name": "errors",
+              "value": "={{ [] }}",
+              "type": "array"
+            },
+            {
+              "id": "field_8",
+              "name": "metadata",
+              "value": "={{ ({ created_at: $now.toISO(), source_references: $('When Executed by Another Workflow').first().json.evidence_result?.metadata?.source_references || [] }) }}",
+              "type": "object"
+            }
+          ]
+        },
+        "includeOtherFields": false,
+        "options": {}
+      }
+    },
+    {
+      "id": "0a33727e-670b-4b49-88b9-13f2a791eee4",
+      "name": "Return Recommendation Failed Envelope",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        820,
+        340
+      ],
+      "parameters": {
+        "mode": "manual",
+        "duplicateItem": false,
+        "assignments": {
+          "assignments": [
+            {
+              "id": "field_1",
+              "name": "workflow_id",
+              "value": "={{ $('When Executed by Another Workflow').first().json.workflow_id }}",
+              "type": "string"
+            },
+            {
+              "id": "field_2",
+              "name": "case_id",
+              "value": "={{ $('When Executed by Another Workflow').first().json.case_id }}",
+              "type": "string"
+            },
+            {
+              "id": "field_3",
+              "name": "patient_id",
+              "value": "={{ $('When Executed by Another Workflow').first().json.patient_id }}",
+              "type": "string"
+            },
+            {
+              "id": "field_4",
+              "name": "agent_name",
+              "value": "recommendation",
+              "type": "string"
+            },
+            {
+              "id": "field_5",
+              "name": "status",
+              "value": "failed",
+              "type": "string"
+            },
+            {
+              "id": "field_6",
+              "name": "data",
+              "value": "={{ ({ clinician_options: [], clarifying_questions_for_doctor: [], missing_information_impact: [\"Recommendation drafting failed\"], safety_notice: \"Manual clinician assessment required.\" }) }}",
+              "type": "object"
+            },
+            {
+              "id": "field_7",
+              "name": "errors",
+              "value": "={{ ([{ code: \"recommendation_llm_error\", message: $json.error?.message || $json.error?.description || $json.message || ($json.error ? JSON.stringify($json.error) : \"OpenAI recommendation call failed\") }]) }}",
+              "type": "array"
+            },
+            {
+              "id": "field_8",
+              "name": "metadata",
+              "value": "={{ ({ created_at: $now.toISO(), source_references: [] }) }}",
+              "type": "object"
+            }
+          ]
+        },
+        "includeOtherFields": false,
+        "options": {}
+      }
+    }
+  ],
+  "connections": {
+    "Recommendation Drafting Agent Model": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "Recommendation Drafting Agent",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Recommendation Drafting Agent Parser": {
+      "ai_outputParser": [
+        [
+          {
+            "node": "Recommendation Drafting Agent",
+            "type": "ai_outputParser",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "When Executed by Another Workflow": {
+      "main": [
+        [
+          {
+            "node": "Recommendation Drafting Agent",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Recommendation Drafting Agent": {
+      "main": [
+        [
+          {
+            "node": "Return Recommendation Envelope",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Return Recommendation Failed Envelope",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  }
+}

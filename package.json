@@ -1,0 +1,19 @@
+{
+  "name": "cdss-n8n-automation",
+  "version": "1.0.0",
+  "description": "Automated generator and n8n REST API deployer for the AI-powered Multi-Agent Clinical Decision Support System (CDSS).",
+  "type": "module",
+  "scripts": {
+    "generate": "node src/generate.mjs",
+    "validate": "node src/validate.mjs",
+    "deploy": "node src/deploy.mjs",
+    "build-and-deploy": "node src/generate.mjs && node src/validate.mjs && node src/deploy.mjs",
+    "test:cdss": "node src/test.mjs",
+    "test:failure-handling": "node src/test-failure-handling.mjs",
+    "privacy:start": "privacy-service\\.venv\\Scripts\\python.exe -m uvicorn main:app --app-dir privacy-service/app --host 127.0.0.1 --port 8000",
+    "frontend:dev": "npm --prefix frontend run dev"
+  },
+  "engines": {
+    "node": ">=20.0.0"
+  }
+}

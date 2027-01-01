@@ -1,0 +1,97 @@
+{
+  "name": "WF_06_Guidelines_Agent",
+  "nodes": [
+    {
+      "id": "e4956de6-12dc-4d77-8597-6a84d9804b8b",
+      "name": "Guidelines Agent Overview",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        40,
+        40
+      ],
+      "parameters": {
+        "content": "### WF_06 Guidelines Agent (Curated Repository)\nRetrieves versioned clinical guideline metadata (WHO, NICE, NCCN, ESMO) and flags jurisdiction/population applicability and access limits.",
+        "width": 520,
+        "height": 140,
+        "color": 5
+      }
+    },
+    {
+      "id": "8cacd6f1-b8ce-40c6-8745-f9b902f07002",
+      "name": "When Executed by Another Workflow",
+      "type": "n8n-nodes-base.executeWorkflowTrigger",
+      "typeVersion": 1.1,
+      "position": [
+        80,
+        260
+      ],
+      "parameters": {
+        "workflowInputs": {
+          "values": [
+            {
+              "name": "workflow_id",
+              "type": "string"
+            },
+            {
+              "name": "case_id",
+              "type": "string"
+            },
+            {
+              "name": "patient_id",
+              "type": "string"
+            },
+            {
+              "name": "clinical_topic",
+              "type": "string"
+            },
+            {
+              "name": "jurisdiction",
+              "type": "string"
+            },
+            {
+              "name": "population",
+              "type": "string"
+            },
+            {
+              "name": "rag_reference_evidence",
+              "type": "array"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "f08d2b1a-e685-4f6d-8980-dbe4de337b33",
+      "name": "Query Curated Guideline Repository",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        380,
+        260
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "language": "javaScript",
+        "jsCode": "const input = $input.first().json || {};\nconst workflowId = input.workflow_id || 'WF-UNKNOWN';\nconst caseId = input.case_id || 'CASE-UNKNOWN';\nconst patientId = input.patient_id || 'PATIENT-UNKNOWN';\nconst topic = String(input.clinical_topic || '').toLowerCase();\nconst jurisdiction = String(input.jurisdiction || 'India / International').trim();\nconst population = String(input.population || 'Adult').trim();\n\n// Curated, versioned guideline metadata repository (Section 8.2 of CDSS Guide)\n// Note: Full copyrighted guideline text is not invented; access_status flags whether passage verification is available.\nconst GUIDELINE_REPOSITORY = [\n  {\n    source_id: 'GUIDELINE:NICE-NG12-2023',\n    issuing_organization: 'NICE',\n    title: 'Suspected cancer: recognition and referral (NG12)',\n    disease_topic: 'lung lesion pulmonary nodule respiratory chest imaging',\n    jurisdiction: 'UK (reference benchmark; verify local Indian/institutional adoption)',\n    target_population: 'Adults aged 40 and over with respiratory findings or abnormal chest imaging',\n    version: 'NG12 (updated 2023)',\n    publication_date: '2023-10-01',\n    section: '1.1 Lung and pleural cancers',\n    url: 'https://www.nice.org.uk/guidance/ng12',\n    access_status: 'public_guidance_summary_available',\n    passage: 'Consider urgent chest CT or two-week specialist respiratory assessment when chest imaging shows a suspicious lung lesion in adults, interpreted in clinical context.',\n  },\n  {\n    source_id: 'GUIDELINE:NCCN-NSCLC-PULM-NODULE',\n    issuing_organization: 'NCCN',\n    title: 'NCCN Clinical Practice Guidelines: Non-Small Cell Lung Cancer / Pulmonary Nodules',\n    disease_topic: 'lung lesion pulmonary nodule chest ct',\n    jurisdiction: 'United States (external reference; check regional applicability)',\n    target_population: 'Adult patients with incidental or suspicious pulmonary lesions',\n    version: 'License-gated external guideline',\n    publication_date: '2025-01-01',\n    section: 'Evaluation of Solid/Subsolid Pulmonary Nodules',\n    url: 'https://www.nccn.org/guidelines/category_1',\n    access_status: 'login_or_license_required_inaccessible',\n    passage: 'Inaccessible behind NCCN registration/license; must not be paraphrased or treated as verified without authorized access.',\n  },\n  {\n    source_id: 'GUIDELINE:WHO-DIABETES-PEN',\n    issuing_organization: 'WHO',\n    title: 'WHO Package of Essential Noncommunicable (PEN) Disease Interventions: Type 2 Diabetes',\n    disease_topic: 'diabetes hba1c hyperglycemia endocrine metabolic',\n    jurisdiction: 'Global / WHO Member States',\n    target_population: 'Adult primary care patients',\n    version: 'WHO PEN 2020',\n    publication_date: '2020-09-01',\n    section: 'Management of Type 2 Diabetes',\n    url: 'https://www.who.int/publications/i/item/who-package-of-essential-noncommunicable-(pen)-disease-interventions-for-primary-health-care',\n    access_status: 'public_guidance_summary_available',\n    passage: 'Monitor glycemic control trends and screen for microvascular/renal complications according to resource-appropriate primary care protocols.',\n  },\n];\n\nconst ragItems = Array.isArray(input.rag_reference_evidence) ? input.rag_reference_evidence : [];\nconst ragCandidates = ragItems\n  .filter((item) =>\n    item &&\n    item.approval_status === 'approved' &&\n    item.document_type !== 'synthetic_test' &&\n    typeof item.reference_text === 'string' &&\n    item.reference_text.trim().length > 0 &&\n    typeof item.source_id === 'string' &&\n    /^[a-f0-9]{64}$/i.test(item.source_id) &&\n    typeof item.record_id === 'string' &&\n    item.record_id.trim().length > 0 &&\n    typeof item.source_url === 'string' &&\n    /^https:\\/\\/\\S+$/i.test(item.source_url) &&\n    Number.isInteger(Number(item.page_number)) &&\n    Number(item.page_number) >= 1 &&\n    typeof item.issuing_organization === 'string' &&\n    item.issuing_organization.trim().length > 0 &&\n    typeof item.source_title === 'string' &&\n    item.source_title.trim().length > 0\n  )\n  .map((item) => {\n    const shortId = String(item.source_id || 'LOCAL').slice(0, 12);\n    const pageNum = item.page_number ?? 1;\n    return {\n      source_id: 'RAG:' + shortId + ':p' + pageNum,\n      rag_source_id: item.source_id || null,\n      rag_record_id: item.record_id,\n      approval_status: item.approval_status,\n      document_type: item.document_type,\n      provenance_eligible: true,\n      issuing_organization: item.issuing_organization || 'Approved Local RAG Source',\n      title: item.source_title || 'Approved Clinical Reference',\n      disease_topic: 'approved_local_rag_retrieval',\n      jurisdiction: jurisdiction,\n      target_population: population,\n      version: 'Approved RAG (' + (item.publication_date || 'undated') + ')',\n      publication_date: item.publication_date || 'Unknown',\n      section: 'Page ' + pageNum + ' (' + (item.document_type || 'guideline') + ')',\n      url: item.source_url || '',\n      access_status: 'approved_rag_passage_retrieved',\n      passage: item.reference_text,\n      similarity_distance: item.distance ?? null,\n      applicability_check: {\n        requested_jurisdiction: jurisdiction,\n        requested_population: population,\n        jurisdiction_match: 'approved_local_rag_source',\n      },\n    };\n  });\n\nconst topicTokens = topic.split(/[^a-z0-9]+/).filter((t) => t.length >= 3);\nconst curatedMatched = GUIDELINE_REPOSITORY.filter((g) => {\n  if (topicTokens.length === 0) return true;\n  const hay = (g.disease_topic + ' ' + g.title).toLowerCase();\n  return topicTokens.some((tok) => hay.includes(tok));\n}).map((g) => ({\n  ...g,\n  approval_status: 'not_applicable',\n  provenance_eligible: false,\n  applicability_check: {\n    requested_jurisdiction: jurisdiction,\n    requested_population: population,\n    jurisdiction_match: g.jurisdiction.toLowerCase().includes('india') || g.jurisdiction.toLowerCase().includes('global')\n      ? 'direct_or_global'\n      : 'external_benchmark_requires_local_adaptation',\n  },\n}));\n\nconst matched = [...ragCandidates, ...curatedMatched];\n\nreturn [{\n  json: {\n    workflow_id: workflowId,\n    case_id: caseId,\n    patient_id: patientId,\n    agent_name: 'guidelines',\n    status: matched.length > 0 ? 'success' : 'partial',\n    data: {\n      clinical_topic: input.clinical_topic || '',\n      requested_jurisdiction: jurisdiction,\n      requested_population: population,\n      rag_chunks_count: ragCandidates.length,\n      guideline_candidates: matched,\n      total_matched: matched.length,\n    },\n    errors: [],\n    metadata: {\n      created_at: new Date().toISOString(),\n      source_references: matched.map((m) => m.source_id),\n    },\n  },\n}];"
+      },
+      "notes": "Separates curated guideline metadata from literature search per CDSS Guide Section 8.2."
+    }
+  ],
+  "connections": {
+    "When Executed by Another Workflow": {
+      "main": [
+        [
+          {
+            "node": "Query Curated Guideline Repository",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  }
+}

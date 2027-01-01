@@ -1,0 +1,33 @@
+# Environment & Secrets
+.env
+.env.*.local
+deployment-manifest.json
+
+# Node.js
+node_modules/
+frontend/node_modules/
+frontend/dist/
+frontend/dist-ssr/
+*.log
+
+# Python / Virtual Environments
+.venv/
+privacy-service/.venv/
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+
+# Local Backups & Scratch
+backups/
+*.bak
+*.backup
+*.backup.*
+*_backup*.*
+
+# Runtime Databases & Local Vector Store (regenerated locally)
+privacy-service/data/cdss_cases*.db*
+privacy-service/data/rag_chroma/
+
+# WHO guidelines - excluded pending redistribution permission
+privacy-service/data/Medical_Guidelines/WHO/

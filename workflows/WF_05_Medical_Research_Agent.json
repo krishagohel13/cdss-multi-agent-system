@@ -1,0 +1,430 @@
+{
+  "name": "WF_05_Medical_Research_Agent",
+  "nodes": [
+    {
+      "id": "c6d06c4b-0440-4da2-8e28-028607e63f5b",
+      "name": "Medical Research Overview",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        40,
+        20
+      ],
+      "parameters": {
+        "content": "### WF_05 Medical Research Agent (PubMed / NCBI E-utilities)\nQueries real PubMed records via NCBI esearch + esummary. Never fabricates PMIDs or citations; flags empty or failed searches transparently.",
+        "width": 560,
+        "height": 140,
+        "color": 5
+      }
+    },
+    {
+      "id": "83eb860d-7020-4040-819c-4a6c0cdd0a1f",
+      "name": "When Executed by Another Workflow",
+      "type": "n8n-nodes-base.executeWorkflowTrigger",
+      "typeVersion": 1.1,
+      "position": [
+        60,
+        280
+      ],
+      "parameters": {
+        "workflowInputs": {
+          "values": [
+            {
+              "name": "workflow_id",
+              "type": "string"
+            },
+            {
+              "name": "case_id",
+              "type": "string"
+            },
+            {
+              "name": "patient_id",
+              "type": "string"
+            },
+            {
+              "name": "clinical_query",
+              "type": "string"
+            },
+            {
+              "name": "age_band",
+              "type": "string"
+            },
+            {
+              "name": "sex",
+              "type": "string"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "07eceaae-0bea-4dfc-8e2b-031069011fe4",
+      "name": "Build Safe PubMed Query",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        300,
+        280
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "language": "javaScript",
+        "jsCode": "const input = $input.first().json || {};\nconst raw = String(input.clinical_query || 'pulmonary lesion evaluation').trim();\n// Keep clinical keywords only; strip any accidental punctuation\nconst cleanTerm = raw.replace(/[^a-zA-Z0-9\\s-]/g, ' ').replace(/\\s+/g, ' ').trim() || 'lung lesion';\nreturn [{\n  json: {\n    workflow_id: input.workflow_id || 'WF-UNKNOWN',\n    case_id: input.case_id || 'CASE-UNKNOWN',\n    patient_id: input.patient_id || 'PATIENT-UNKNOWN',\n    search_term: cleanTerm,\n    age_band: input.age_band || 'unspecified',\n    sex: input.sex || 'unspecified',\n  },\n}];"
+      }
+    },
+    {
+      "id": "6778cbb8-70d9-4127-8be1-70165fb6afaa",
+      "name": "PubMed E-Search",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        540,
+        280
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000,
+      "parameters": {
+        "method": "GET",
+        "url": "https://eutils.ncbi.nlm.nih.gov/entrez/eutils/esearch.fcgi",
+        "authentication": "none",
+        "sendQuery": true,
+        "specifyQuery": "keypair",
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "db",
+              "value": "pubmed"
+            },
+            {
+              "name": "retmode",
+              "value": "json"
+            },
+            {
+              "name": "retmax",
+              "value": "5"
+            },
+            {
+              "name": "sort",
+              "value": "relevance"
+            },
+            {
+              "name": "term",
+              "value": "={{ $json.search_term }}"
+            }
+          ]
+        },
+        "options": {
+          "timeout": 10000
+        }
+      },
+      "onError": "continueErrorOutput"
+    },
+    {
+      "id": "8fa94074-e5c3-4bc2-8841-9a2aca5c958a",
+      "name": "If PMIDs Found",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.3,
+      "position": [
+        780,
+        240
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 3
+          },
+          "combinator": "and",
+          "conditions": [
+            {
+              "id": "a1795b78-573c-44cb-85d2-57c23cb95031",
+              "leftValue": "={{ Array.isArray($json.esearchresult?.idlist) && $json.esearchresult.idlist.length > 0 }}",
+              "rightValue": false,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ]
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "c7ce330a-be6e-4b84-8d8f-4fce153cc529",
+      "name": "PubMed E-Summary",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1040,
+        160
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000,
+      "parameters": {
+        "method": "GET",
+        "url": "https://eutils.ncbi.nlm.nih.gov/entrez/eutils/esummary.fcgi",
+        "authentication": "none",
+        "sendQuery": true,
+        "specifyQuery": "keypair",
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "db",
+              "value": "pubmed"
+            },
+            {
+              "name": "retmode",
+              "value": "json"
+            },
+            {
+              "name": "id",
+              "value": "={{ $json.esearchresult.idlist.join(',') }}"
+            }
+          ]
+        },
+        "options": {
+          "timeout": 10000
+        }
+      },
+      "onError": "continueErrorOutput"
+    },
+    {
+      "id": "68f06ab7-9a58-4bc7-8055-940bd1604b21",
+      "name": "Format PubMed Envelope",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1300,
+        140
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "language": "javaScript",
+        "jsCode": "const meta = $('Build Safe PubMed Query').first().json;\nconst summaryResp = $input.first().json || {};\nconst resultObj = summaryResp.result || {};\nconst uids = Array.isArray(resultObj.uids) ? resultObj.uids : [];\n\nconst articles = uids.map((uid) => {\n  const item = resultObj[uid] || {};\n  const articleIds = Array.isArray(item.articleids) ? item.articleids : [];\n  const doiObj = articleIds.find((a) => a.idtype === 'doi');\n  const pmcObj = articleIds.find((a) => a.idtype === 'pmc');\n  return {\n    source_id: 'PMID:' + uid,\n    pmid: String(uid),\n    pmcid: pmcObj ? pmcObj.value : null,\n    doi: doiObj ? doiObj.value : null,\n    title: item.title || 'Untitled PubMed record',\n    authors: Array.isArray(item.authors) ? item.authors.slice(0, 5).map((a) => a.name) : [],\n    journal: item.fulljournalname || item.source || 'Unknown journal',\n    publication_date: item.pubdate || 'Unknown date',\n    study_type: Array.isArray(item.pubtype) ? item.pubtype : [],\n    url: 'https://pubmed.ncbi.nlm.nih.gov/' + uid + '/',\n    access_status: pmcObj ? 'abstract_and_pmc_indexed' : 'pubmed_metadata_only',\n    limitations: 'Metadata/abstract summary only; full-text verification and clinical applicability check required.',\n  };\n});\n\nreturn [{\n  json: {\n    workflow_id: meta.workflow_id,\n    case_id: meta.case_id,\n    patient_id: meta.patient_id,\n    agent_name: 'medical_research',\n    status: articles.length > 0 ? 'success' : 'partial',\n    data: {\n      query_used: meta.search_term,\n      source_provider: 'NCBI PubMed E-utilities',\n      candidate_studies: articles,\n      total_found: articles.length,\n    },\n    errors: [],\n    metadata: {\n      created_at: new Date().toISOString(),\n      source_references: articles.map((a) => a.source_id),\n    },\n  },\n}];"
+      }
+    },
+    {
+      "id": "5c2c0d66-340a-4652-8dda-3450fa8fa079",
+      "name": "Return Empty Research Envelope",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        1060,
+        360
+      ],
+      "parameters": {
+        "mode": "manual",
+        "duplicateItem": false,
+        "assignments": {
+          "assignments": [
+            {
+              "id": "field_1",
+              "name": "workflow_id",
+              "value": "={{ $('Build Safe PubMed Query').first().json.workflow_id }}",
+              "type": "string"
+            },
+            {
+              "id": "field_2",
+              "name": "case_id",
+              "value": "={{ $('Build Safe PubMed Query').first().json.case_id }}",
+              "type": "string"
+            },
+            {
+              "id": "field_3",
+              "name": "patient_id",
+              "value": "={{ $('Build Safe PubMed Query').first().json.patient_id }}",
+              "type": "string"
+            },
+            {
+              "id": "field_4",
+              "name": "agent_name",
+              "value": "medical_research",
+              "type": "string"
+            },
+            {
+              "id": "field_5",
+              "name": "status",
+              "value": "partial",
+              "type": "string"
+            },
+            {
+              "id": "field_6",
+              "name": "data",
+              "value": "={{ ({ query_used: $('Build Safe PubMed Query').first().json.search_term, source_provider: 'NCBI PubMed E-utilities', candidate_studies: [], total_found: 0, note: 'No matching PubMed articles returned; citations not fabricated.' }) }}",
+              "type": "object"
+            },
+            {
+              "id": "field_7",
+              "name": "errors",
+              "value": "={{ [] }}",
+              "type": "array"
+            },
+            {
+              "id": "field_8",
+              "name": "metadata",
+              "value": "={{ ({ created_at: $now.toISO(), source_references: [] }) }}",
+              "type": "object"
+            }
+          ]
+        },
+        "includeOtherFields": false,
+        "options": {}
+      }
+    },
+    {
+      "id": "66c80d18-a08a-460b-821d-9212b03d7dd0",
+      "name": "Return Research Failed Envelope",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        1060,
+        520
+      ],
+      "parameters": {
+        "mode": "manual",
+        "duplicateItem": false,
+        "assignments": {
+          "assignments": [
+            {
+              "id": "field_1",
+              "name": "workflow_id",
+              "value": "={{ $('Build Safe PubMed Query').first().json.workflow_id }}",
+              "type": "string"
+            },
+            {
+              "id": "field_2",
+              "name": "case_id",
+              "value": "={{ $('Build Safe PubMed Query').first().json.case_id }}",
+              "type": "string"
+            },
+            {
+              "id": "field_3",
+              "name": "patient_id",
+              "value": "={{ $('Build Safe PubMed Query').first().json.patient_id }}",
+              "type": "string"
+            },
+            {
+              "id": "field_4",
+              "name": "agent_name",
+              "value": "medical_research",
+              "type": "string"
+            },
+            {
+              "id": "field_5",
+              "name": "status",
+              "value": "failed",
+              "type": "string"
+            },
+            {
+              "id": "field_6",
+              "name": "data",
+              "value": "={{ ({ query_used: $('Build Safe PubMed Query').first().json.search_term, source_provider: 'NCBI PubMed E-utilities', candidate_studies: [], total_found: 0 }) }}",
+              "type": "object"
+            },
+            {
+              "id": "field_7",
+              "name": "errors",
+              "value": "={{ ([{ code: \"pubmed_http_error\", message: $json.error?.message || $json.message || \"NCBI PubMed request failed\" }]) }}",
+              "type": "array"
+            },
+            {
+              "id": "field_8",
+              "name": "metadata",
+              "value": "={{ ({ created_at: $now.toISO(), source_references: [] }) }}",
+              "type": "object"
+            }
+          ]
+        },
+        "includeOtherFields": false,
+        "options": {}
+      }
+    }
+  ],
+  "connections": {
+    "When Executed by Another Workflow": {
+      "main": [
+        [
+          {
+            "node": "Build Safe PubMed Query",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build Safe PubMed Query": {
+      "main": [
+        [
+          {
+            "node": "PubMed E-Search",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "PubMed E-Search": {
+      "main": [
+        [
+          {
+            "node": "If PMIDs Found",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Return Research Failed Envelope",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "If PMIDs Found": {
+      "main": [
+        [
+          {
+            "node": "PubMed E-Summary",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Return Empty Research Envelope",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "PubMed E-Summary": {
+      "main": [
+        [
+          {
+            "node": "Format PubMed Envelope",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Return Research Failed Envelope",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  }
+}

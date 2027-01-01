@@ -1,0 +1,85 @@
+{
+  "name": "WF_03_Patient_Context_Agent",
+  "nodes": [
+    {
+      "id": "631f82e5-980e-490a-83e5-1cb233c0ce18",
+      "name": "Patient Context Overview",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        40,
+        40
+      ],
+      "parameters": {
+        "content": "### WF_03 Patient Context Agent (Synthetic Store)\nRetrieves prior clinical timeline using pseudonymous patient_id only. Swap the Code lookup node for a PostgreSQL query node when the governed DB is provisioned.",
+        "width": 520,
+        "height": 140,
+        "color": 4
+      }
+    },
+    {
+      "id": "6670dc9d-89e8-44be-854a-599413af52f9",
+      "name": "When Executed by Another Workflow",
+      "type": "n8n-nodes-base.executeWorkflowTrigger",
+      "typeVersion": 1.1,
+      "position": [
+        80,
+        260
+      ],
+      "parameters": {
+        "workflowInputs": {
+          "values": [
+            {
+              "name": "workflow_id",
+              "type": "string"
+            },
+            {
+              "name": "case_id",
+              "type": "string"
+            },
+            {
+              "name": "patient_id",
+              "type": "string"
+            },
+            {
+              "name": "request_type",
+              "type": "string"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "405b3405-d544-4c7e-8c34-125cd15b8bdf",
+      "name": "Query Pseudonymous Clinical Store",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        380,
+        260
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "language": "javaScript",
+        "jsCode": "const input = $input.first().json || {};\nconst workflowId = input.workflow_id || 'WF-UNKNOWN';\nconst caseId = input.case_id || 'CASE-UNKNOWN';\nconst patientId = String(input.patient_id || '').trim();\n\n// Synthetic prototype clinical data store (Section 6.4 & Section 7 of CDSS Project Guide)\nconst SYNTHETIC_RECORDS = {\n  PATIENT_001: {\n    record_status: 'records_found',\n    timeline: [\n      {\n        date: '2025-11-12',\n        category: 'encounter',\n        summary: 'Outpatient primary care visit for persistent dry cough (3 weeks).',\n        certainty: 'confirmed',\n        source_ref: 'SYNTH_ENC_2025_11_12',\n      },\n      {\n        date: '2025-11-14',\n        category: 'imaging',\n        summary: 'Prior chest X-ray noted mild right upper zone haziness; repeat imaging advised.',\n        certainty: 'confirmed',\n        source_ref: 'SYNTH_IMG_2025_11_14',\n      },\n      {\n        date: '2026-02-03',\n        category: 'medication_and_history',\n        summary: 'Patient-reported 15 pack-year smoking history (quit 2022). No documented drug allergies.',\n        certainty: 'patient_reported',\n        source_ref: 'SYNTH_HX_2026_02_03',\n      },\n    ],\n    prior_diagnoses: ['Chronic bronchitis (2023, provisional)'],\n    medications: ['Amlodipine 5mg daily (confirmed)'],\n    allergies: ['No documented medication allergies in synthetic record'],\n    missing_categories: ['Recent spirometry / PFTs', 'Complete blood count / CRP'],\n    conflicts_detected: [],\n  },\n  PATIENT_002: {\n    record_status: 'records_found',\n    timeline: [\n      {\n        date: '2026-01-10',\n        category: 'condition',\n        summary: 'Type 2 diabetes mellitus documented in endocrinology note.',\n        certainty: 'confirmed',\n        source_ref: 'SYNTH_ENC_2026_01_10',\n      },\n      {\n        date: '2026-01-10',\n        category: 'lab',\n        summary: 'HbA1c 7.9% (conflicting duplicate entry lists 7.4% on 2026-01-12).',\n        certainty: 'uncertain_conflict',\n        source_ref: 'SYNTH_LAB_2026_01_10',\n      },\n    ],\n    prior_diagnoses: ['Type 2 diabetes mellitus', 'Essential hypertension'],\n    medications: ['Metformin 500mg BD'],\n    allergies: ['Penicillin (patient-reported rash)'],\n    missing_categories: ['eGFR / renal panel'],\n    conflicts_detected: ['Conflicting HbA1c values between 2026-01-10 (7.9%) and 2026-01-12 (7.4%)'],\n  },\n  PATIENT_DUP: {\n    record_status: 'ambiguous_match',\n    ambiguous_candidates: 2,\n  },\n};\n\nconst now = new Date().toISOString();\n\nif (!patientId) {\n  return [{\n    json: {\n      workflow_id: workflowId,\n      case_id: caseId,\n      patient_id: 'MISSING',\n      agent_name: 'patient_context',\n      status: 'failed',\n      data: { record_status: 'invalid_patient_id' },\n      errors: [{ code: 'missing_patient_id', message: 'Pseudonymous patient_id is required.' }],\n      metadata: { created_at: now, source_references: [] },\n    },\n  }];\n}\n\nconst rec = SYNTHETIC_RECORDS[patientId];\n\nif (!rec) {\n  // Mandatory phrasing from CDSS Guide Section 3: never state \"No medical history\"\n  return [{\n    json: {\n      workflow_id: workflowId,\n      case_id: caseId,\n      patient_id: patientId,\n      agent_name: 'patient_context',\n      status: 'success',\n      data: {\n        record_status: 'no_records_available',\n        message: 'No previous records available in the connected data sources',\n        timeline: [],\n        prior_diagnoses: [],\n        medications: [],\n        allergies: [],\n        missing_categories: ['All prior clinical history categories unavailable in connected data sources'],\n        conflicts_detected: [],\n      },\n      errors: [],\n      metadata: { created_at: now, source_references: ['synthetic_clinical_store'] },\n    },\n  }];\n}\n\nif (rec.record_status === 'ambiguous_match') {\n  return [{\n    json: {\n      workflow_id: workflowId,\n      case_id: caseId,\n      patient_id: patientId,\n      agent_name: 'patient_context',\n      status: 'needs_review',\n      data: {\n        record_status: 'ambiguous_match',\n        message: 'Ambiguous or duplicate pseudonymous match detected; sent for human reconciliation.',\n        ambiguous_candidates: rec.ambiguous_candidates,\n      },\n      errors: [{ code: 'ambiguous_patient_match', message: 'Multiple potential patient matches; never silently merged.' }],\n      metadata: { created_at: now, source_references: ['synthetic_clinical_store'] },\n    },\n  }];\n}\n\nconst refs = rec.timeline.map((t) => t.source_ref);\n\nreturn [{\n  json: {\n    workflow_id: workflowId,\n    case_id: caseId,\n    patient_id: patientId,\n    agent_name: 'patient_context',\n    status: 'success',\n    data: rec,\n    errors: [],\n    metadata: {\n      created_at: now,\n      source_references: refs,\n    },\n  },\n}];"
+      },
+      "notes": "Synthetic prototype lookup. Replace or precede with PostgreSQL query node when production DB is connected."
+    }
+  ],
+  "connections": {
+    "When Executed by Another Workflow": {
+      "main": [
+        [
+          {
+            "node": "Query Pseudonymous Clinical Store",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  }
+}
